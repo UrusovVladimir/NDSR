@@ -3,6 +3,7 @@
     <ChatToggleButton
       :is-open="chatStore.isChatOpen"
       :unread-count="chatStore.unreadCount"
+      :has-direct-message="chatStore.hasDirectMessage"
       @toggle="chatStore.toggleChat()"
     />
     

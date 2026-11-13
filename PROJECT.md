@@ -548,7 +548,7 @@ Telnet-клиент (`telnetClassEthernet.js`) при обрыве перепо�
 | `useFirmwareStore` | Версии прошивок, кэш 5 мин, пакетная проверка |
 | `useConsoleStore` | Окно консоли: `console.html` (builtin) или попап webtelnet с cooldown 60 с (sessionStorage); `isLegacyConsoleOpen` — открыт webtelnet |
 | `useCronStore` | Переключатель ночных задач |
-| `useChatStore` | Чат, упоминания, онлайн-пользователи |
+| `useChatStore` | Чат, упоминания, онлайн-пользователи; `hasDirectMessage` (localStorage `chat_direct_message`) — пришло сообщение лично мне (`targetIp` = мой IP) при закрытом чате → красный «!» на ChatToggleButton, сбрасывается открытием чата. В ChatMessages — разделители с датой по дням (Сегодня / Вчера / «13 ноября»), у времени сообщения подсказка с полной датой |
 | `useClipboardStore`, `useEscapeStore` | Буфер обмена (fallback для не-HTTPS), обработка Esc |
 
 ### 7.3 Компоненты
@@ -563,10 +563,11 @@ App.vue
 │   │                        меню по клику на Device дублирует Actions, в т.ч. кнопку VMs)
 │   │   ├─ Actions: в строке частые — консоль, сброс (у extender_connect вместо него Restore
 │   │   │  switch & reset: сначала no mws member у контроллера, затем свич/NAT и сброс — обычный
-│   │   │  Reset откатывал бы связку, только если она записана в портале), веб, снятие брони и
+│   │   │  Reset откатывал бы связку, только если она записана в портале), веб, Skip Wizard (только
+│   │   │  router, частая операция), снятие брони и
 │   │   │  «More ▾» (бейдж — число подключённых VM). В «More» (PrimeVue Menu, actionsMenuItems)
 │   │   │  по группам: Access (питание on/off/reboot, LAN VNC, Test VMs), Configuration (Change mode, Restore
-│   │   │  у extender без связки, Skip Wizard), Network (MWS connect, Router LAN IP, Reset DSL).
+│   │   │  у extender без связки), Network (MWS connect, Router LAN IP, Reset DSL).
 │   │   │  Условия доступности — прежние
 │   │   ├─ Restore Switch & Reset (pi-undo: в строке — у extender_connect, в «More» — у extender,
 │   │   │  в меню по клику на Device — всегда): окно с выбором роутера (по умолчанию — из записанной
@@ -581,6 +582,11 @@ App.vue
 │   │      консоли, тост), запуск с шагом 6 с (reboot) / 13 с (reset), чтобы telnet-сессии
 │   │      к Jerome/PowerHub не пересекались (сброс держит кнопку ~10 с); занятые операцией
 │   │      пропускаются. Бэкенд не менялся — права проверяет как для одиночных
+│   ├─ «Extend Booking» (кнопка ⊕ в Time Left): быстрые варианты 30 мин…12 ч / своё число минут
+│   │   + кнопка «24 hours» в подвале — сразу device:extend на 86400 с, без выбора
+│   ├─ BookedByOthersStatus — в строке счётчиков «N booked by others» (как SharedVmsStatus): по клику
+│   │   панель по пользователям — устройство (hwId, shortName, online/offline) и сколько осталось
+│   │   (подсказка — время окончания); текущая вкладка, без моих броней; нет чужих броней — скрыт
 │   ├─ BookingStatus — бронирование/продление одного устройства; длительность — BookingDurationDialog
 │   ├─ BookingDurationDialog — выбор длительности (слайдер 10 мин … 7 дней + быстрые кнопки), общий для одиночной и массовой брони
 │   ├─ массовая бронь (в DeviceDataTable): клик по строке свободного устройства отмечает его — вместо статуса галочка

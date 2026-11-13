@@ -17,7 +17,7 @@
       </div>
 
       <div class="message-text">{{ message.text }}</div>
-      <div class="message-time">
+      <div class="message-time" :title="formatFull(message.timestamp)">
         {{ formatTime(message.timestamp) }}
       </div>
     </div>
@@ -64,6 +64,14 @@ const getAvatarColor = (message) => {
   }
   const index = Math.abs(hash) % avatarColors.length
   return avatarColors[index]
+}
+
+const formatFull = (timestamp) => {
+  if (!timestamp) return ''
+  return new Date(timestamp).toLocaleString('ru-RU', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit'
+  })
 }
 
 const formatTime = (timestamp) => {

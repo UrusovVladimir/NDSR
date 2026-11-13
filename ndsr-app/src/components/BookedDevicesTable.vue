@@ -247,10 +247,10 @@
                 </template>
             </Column>
             
-            <Column header="Actions" style="min-width: 220px;">
+            <Column header="Actions" style="min-width: 250px;">
                 <template #body="{ data }">
                     <div class="actions-container">
-                        <!-- В строке — частые: консоль, сброс, веб, снятие брони; остальное —
+                        <!-- В строке — частые: консоль, сброс, веб, Skip Wizard, снятие брони; остальное —
                              в «More ▾» (actionsMenuItems). Конкурент: веб, снятие брони, More (VNC, VM) -->
                         <Button
                             v-if="!isRival(data)"
@@ -301,6 +301,16 @@
                             @click="runForwardCheck(data)"
                         />
 
+                        <!-- Skip Wizard — частая операция, поэтому в строке, а не в More -->
+                        <Button
+                            v-if="data.type === 'router' && !isRival(data)"
+                            v-tooltip.bottom="isInitializing(data) ? 'Initializing…' : 'Skip Wizard (set password)'"
+                            :icon="isInitializing(data) ? 'pi pi-spinner pi-spin' : 'bi bi-magic'"
+                            class="p-button-sm p-button-outlined p-button-warning p-button-rounded action-btn"
+                            :disabled="!canInitialize(data) || isAnyOperationOnThisDevice(data)"
+                            @click="handleInitialization(data)"
+                        />
+
                         <Button 
                             :icon="releasingDeviceId === data.id ? 'pi pi-spinner pi-spin' : 'pi pi-trash'"
                             class="p-button-outlined p-button-danger p-button-sm p-button-rounded action-btn release-btn"
@@ -315,7 +325,7 @@
                                 icon="pi pi-chevron-down"
                                 iconPos="right"
                                 class="p-button-sm p-button-outlined p-button-secondary more-btn"
-                                v-tooltip.bottom="'Power, VNC, mode, MWS, Skip Wizard, test VMs…'"
+                                v-tooltip.bottom="'Power, VNC, mode, MWS, test VMs…'"
                                 aria-haspopup="true"
                                 @click="openActionsMenu($event, data)"
                             />
@@ -583,6 +593,15 @@
                         icon="pi pi-times" 
                         class="p-button-text" 
                         @click="showExtendDialog = false"
+                    />
+                    <!-- Сразу +сутки, без выбора длительности -->
+                    <Button 
+                        label="24 hours" 
+                        icon="pi pi-forward" 
+                        class="p-button-outlined p-button-success" 
+                        v-tooltip.top="'Extend by 24 hours right away'"
+                        @click="extendBooking(selectedDevice.id, 86400)"
+                        :disabled="!selectedDevice || isExtending"
                     />
                     <Button 
                         label="Extend Booking" 
@@ -2149,7 +2168,7 @@ const confirmReboot = () => {
 }
 
 // ========== Меню «⋯» в Actions ==========
-// В строке — частые (консоль, сброс / Restore, веб, снятие брони); остальное —
+// В строке — частые (консоль, сброс / Restore, веб, Skip Wizard, снятие брони); остальное —
 // здесь («More ▾»), с теми же условиями, что были у кнопок.
 const actionsMenu = ref(null)
 const actionsMenuDevice = ref(null)
@@ -2182,14 +2201,6 @@ const actionsMenuItems = computed(() => {
         // Подключённый экстендер: Restore — кнопкой в строке; extender без связки — здесь
         if (isInExtenderMode(d) && !isExtenderConnected(d)) {
             config.push({ label: 'Restore switch & reset', icon: 'pi pi-undo', disabled: !canResetConfig(d) || busy, command: () => openRestoreSwitch(d) })
-        }
-        if (d.type === 'router') {
-            config.push({
-                label: isInitializing(d) ? 'Initializing…' : 'Skip Wizard (set password)',
-                icon: isInitializing(d) ? 'pi pi-spin pi-spinner' : 'bi bi-magic',
-                disabled: !canInitialize(d) || busy,
-                command: () => handleInitialization(d)
-            })
         }
         if (d.type === 'router' && d.hwType !== 'HardwareAP' && !isApSwitchOn(d)) {
             config.push({ label: 'Change mode', icon: 'pi pi-wrench', disabled: !canChangeMode(d), command: () => emit('open-change-mode', d) })

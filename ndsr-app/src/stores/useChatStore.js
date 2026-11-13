@@ -14,6 +14,8 @@ export const useChatStore = defineStore('chat', () => {
   const systemMessages = ref([])
   const { value: unreadCount } = useLocalStorage('chat_unread_count', 0)
   const { value: mentionCount } = useLocalStorage('chat_mention_count', 0)
+  // Есть непрочитанное сообщение лично мне (@имя) — красный «!» на иконке чата
+  const { value: hasDirectMessage } = useLocalStorage('chat_direct_message', false)
   const isLoading = ref(false)
   const typingUsers = ref([])
   const usersTyping = ref(new Set())
@@ -49,6 +51,7 @@ export const useChatStore = defineStore('chat', () => {
     if (isChatOpen.value) {
       unreadCount.value = 0
       mentionCount.value = 0
+      hasDirectMessage.value = false
       saveUnreadCount()
       saveMentionCount()
     }
@@ -62,6 +65,7 @@ export const useChatStore = defineStore('chat', () => {
     isChatOpen.value = true
     unreadCount.value = 0
     mentionCount.value = 0
+    hasDirectMessage.value = false
     saveUnreadCount()
     saveMentionCount()
   }
@@ -226,6 +230,9 @@ export const useChatStore = defineStore('chat', () => {
       messages.value.push(newMessage)
       
       if (!isChatOpen.value) {
+        if (newMessage.targetIp && newMessage.targetIp === currentUserId.value) {
+          hasDirectMessage.value = true
+        }
         if (newMessage.notifyAll || newMessage.targetIp) {
           handleMentionNotification(newMessage)
           handleGeneralNotification(newMessage)
@@ -323,6 +330,7 @@ export const useChatStore = defineStore('chat', () => {
     messages: allMessages,
     unreadCount,
     mentionCount,
+    hasDirectMessage,
     isLoading,
     typingUsers,
     onlineUsersCount,

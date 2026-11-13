@@ -80,10 +80,8 @@
                     <i class="pi pi-calculator total-icon"></i>
                     {{ viewStats.total }} total
                   </span>
-                  <span v-if="viewStats.bookedByOthers > 0" class="count-item booked-by-others">
-                    <i class="pi pi-bookmark booked-icon"></i>
-                    {{ viewStats.bookedByOthers }} booked by others
-                  </span>
+                  <!-- Чужие брони: по клику — кто, какое устройство и на сколько -->
+                  <BookedByOthersStatus class="count-item" :rival="tableView === 'rival'" />
                   <!-- Общие VM: свободно/всего, по клику — кто занял и на сколько -->
                   <SharedVmsStatus class="count-item" />
                 </span>
@@ -355,6 +353,7 @@ import { socket } from '@/socket'
 import StatusIndicator from './StatusIndicator.vue'
 import BookingStatus from './BookingStatus.vue'
 import BookedByOther from './BookedByOther.vue'
+import BookedByOthersStatus from './BookedByOthersStatus.vue'
 import SharedVmsStatus from './SharedVmsStatus.vue'
 import BookingDurationDialog from './BookingDurationDialog.vue'
 import Checkbox from 'primevue/checkbox'
@@ -562,8 +561,7 @@ const viewStats = computed(() => {
   return {
     online: all.filter(d => d.statusCode === 200).length,
     offline: all.filter(d => d.statusCode !== 200).length,
-    total: all.length,
-    bookedByOthers: all.filter(d => d.booking?.isBooked && d.booking?.bookedBy !== deviceStore.currentUserId).length
+    total: all.length
   }
 })
 
@@ -1159,10 +1157,6 @@ watch(() => deviceStore.availableDevices, (newDevices) => {
   padding: 0 !important;
   background: var(--surface-card);
   border-radius: 12px 12px 0 0;
-}
-.booked-by-others {
-  color: var(--orange-500);
-  font-weight: 600;
 }
 .empty-state, .loading-state {
   display: flex;

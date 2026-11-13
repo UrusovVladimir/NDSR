@@ -2,10 +2,13 @@
   <button 
     class="chat-toggle-btn"
     @click="$emit('toggle')"
+    :class="{ 'has-direct': hasDirectMessage && !isOpen }"
     :data-count="unreadCount"
     aria-label="Toggle chat"
   >
     <i class="bi" :class="isOpen ? 'bi-x-lg' : 'bi-chat-dots'"></i>
+    <!-- Личное сообщение (@мне), пока чат не открыт -->
+    <span v-if="hasDirectMessage && !isOpen" class="direct-badge" title="Вам написали лично">!</span>
   </button>
 </template>
 
@@ -15,6 +18,10 @@ defineProps({
   unreadCount: {
     type: Number,
     default: 0
+  },
+  hasDirectMessage: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -74,6 +81,37 @@ defineEmits(['toggle'])
   align-items: center;
   justify-content: center;
   border: 2px solid #343a40;
+}
+
+.direct-badge {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #e53935;
+  color: #fff;
+  border: 2px solid #fff;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.6);
+  animation: direct-pulse 1.6s ease-out infinite;
+  pointer-events: none;
+}
+
+.chat-toggle-btn.has-direct {
+  border-color: #e53935;
+}
+
+@keyframes direct-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.6); }
+  70% { box-shadow: 0 0 0 10px rgba(229, 57, 53, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0); }
 }
 
 @media (max-width: 768px) {
