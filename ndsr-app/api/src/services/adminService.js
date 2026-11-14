@@ -1,19 +1,25 @@
-// services/adminService.js — администраторы портала: по IP клиента из
-// ADMIN_IPS (через запятую). Читается при каждом вызове — список можно
-// поправить в env и перезапустить бэкенд без пересборки.
-function adminIps() {
-  return new Set(String(process.env.ADMIN_IPS || '')
-    .split(',')
-    .map(ip => ip.trim())
-    .filter(Boolean));
-}
+// services/adminService.js — администраторы портала.
+// Кто админ, решается при подключении (auth/identity.js) и лежит в
+// socket.isAdmin:
+//   AUTH_MODE=ip    — IP клиента входит в ADMIN_IPS (через запятую);
+//   AUTH_MODE=proxy — пользователь в группе Authentik AUTH_ADMIN_GROUP
+//                     (по умолчанию ndsr-admins).
+import { isProxyMode } from '../auth/identity.js';
 
-const isAdmin = (ip) => !!ip && adminIps().has(String(ip));
+const isAdmin = (socket) => !!socket?.isAdmin;
 
 function requireAdmin(socket) {
-  if (!isAdmin(socket.clientIp)) {
+  if (!isAdmin(socket)) {
     throw new Error('Available to portal administrators only.');
   }
 }
 
 export { isAdmin, requireAdmin };
+
+// Служебные операции (добавить/удалить устройство, cron, reloadConfigs):
+// при входе через Authentik — только админам; в режиме ip — всем, как раньше.
+function requireAdminWhenAuthenticated(socket) {
+  if (isProxyMode()) requireAdmin(socket);
+}
+
+export { requireAdminWhenAuthenticated };

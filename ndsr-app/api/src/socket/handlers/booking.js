@@ -2,7 +2,7 @@
 // device:book, device:extend, device:get-booking-status,
 // device:release, device:releaseMultiple.
 //
-// Владелец брони — IP клиента (socket.clientIp). Пароль брони намеренно
+// Владелец брони — IP клиента (socket.userId). Пароль брони намеренно
 // виден всем пользователям портала: следующий взявший устройство должен
 // зайти на него без factory reset.
 import { on } from '../wrap.js';
@@ -34,7 +34,7 @@ function emitPowerStatus(io, deviceId, status, changed) {
 export function register(socket, io) {
   on(socket, 'device:book', (data, callback) => {
     const { deviceId, duration } = data || {};
-    const bookedBy = socket.clientIp;
+    const bookedBy = socket.userId;
 
     if (!deviceId || !isValidDuration(duration)) {
       return callback({ success: false, message: 'Device ID and positive duration (seconds) are required', error: 'Device ID and positive duration (seconds) are required' });
@@ -103,7 +103,7 @@ export function register(socket, io) {
     if (!currentBooking) {
       return callback({ success: false, message: 'No active booking found' });
     }
-    if (currentBooking.bookedBy !== socket.clientIp) {
+    if (currentBooking.bookedBy !== socket.userId) {
       return callback({ success: false, message: 'Not your booking' });
     }
 
@@ -132,7 +132,7 @@ export function register(socket, io) {
     if (!currentBooking) {
       return callback({ success: false, message: 'No active booking found for this device' });
     }
-    if (currentBooking.bookedBy !== socket.clientIp) {
+    if (currentBooking.bookedBy !== socket.userId) {
       return callback({ success: false, message: 'Not your booking' });
     }
 
@@ -160,7 +160,7 @@ export function register(socket, io) {
       return callback({ success: false, message: 'Batch release operation failed', error: 'deviceIds array is required' });
     }
 
-    const userId = socket.clientIp;
+    const userId = socket.userId;
     console.log(`🔄 Batch release requested by user ${userId} for ${deviceIds.length} devices`);
 
     const successful = [];

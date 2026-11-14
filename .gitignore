@@ -11,6 +11,7 @@ current_modes.json
 mws_links.json
 vm_attachments.json
 uploads_meta.json
+auth_users.json
 vms.json
 # Переменные окружения
 .env
@@ -54,3 +55,9 @@ ndsr-app/api/logs/
 
 # Ключи SSH для контейнеров устройств — только на стенде (ndsr-deploy/device-image/README.md)
 ndsr-deploy/device-image/ssh/
+
+# Входной узел (NPM + Authentik): состояние и секреты — не в git
+ndsr-deploy/edge/state/
+ndsr-deploy/edge/dev/state/
+ndsr-deploy/edge/**/*.env
+!ndsr-deploy/edge/**/*.env.example

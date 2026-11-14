@@ -94,14 +94,14 @@ function getRdpTokenFor(socket, vmId) {
     const vm = getVmById(vmId);
     if (!vm) throw new Error(`VM ${vmId} not found`);
     const a = vmAttachments.get(String(vm.id));
-    if (!a || a.attachedBy !== socket.clientIp) throw new Error('VM is not attached by you.');
+    if (!a || a.attachedBy !== socket.userId) throw new Error('VM is not attached by you.');
     // Пароль устройства, к которому подключена VM — страница RDP кладёт его в
     // буфер обмена VM (Ctrl+V при входе в веб устройства). Пароли устройств
     // видны всем пользователям портала by design; здесь — только владельцу VM.
     const device = getDeviceById(a.deviceId);
     const booking = deviceBookings.get(String(a.deviceId));
     return {
-        token: createRdpToken(vm, socket.clientIp),
+        token: createRdpToken(vm, socket.userId),
         name: vm.name || String(vm.id),
         os: vm.os || '',
         deviceName: device ? (device.shortName ? `${device.hwId} · ${device.shortName}` : device.hwId) : null,

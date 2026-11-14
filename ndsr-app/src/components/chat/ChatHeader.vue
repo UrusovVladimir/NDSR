@@ -83,7 +83,8 @@ const onlineUsers = computed(() => {
   const filteredIps = props.onlineUsersIps.filter(ip => ip !== chatStore.currentUserId)
   
   return filteredIps.map(ip => {
-    const user = usersArray.find(u => u.ip === ip)
+    // id — IP (AUTH_MODE=ip) или логин (AUTH_MODE=proxy)
+    const user = usersArray.find(u => (u.id ?? u.ip) === ip)
     const name = user ? user.name : `User ${ip.slice(-4)}`
     
     return {

@@ -66,7 +66,7 @@
               </div>
               <div class="user-info">
                 <span class="user-name">{{ user.name }}</span>
-                <span class="user-ip">{{ user.ip }}</span>
+                <span v-if="user.ip !== user.name" class="user-ip">{{ user.ip }}</span>
               </div>
               <div class="user-actions">
                 <button 

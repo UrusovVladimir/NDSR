@@ -48,7 +48,7 @@ export function register(socket) {
     const { vmId } = data || {};
     const vm = getVmById(vmId);
     const a = vmAttachments.get(String(vmId));
-    if (!vm || !a || a.attachedBy !== socket.clientIp) {
+    if (!vm || !a || a.attachedBy !== socket.userId) {
       return callback({ success: false, error: 'VM is not attached by you.' });
     }
     refreshGuestIp(vm);

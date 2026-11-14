@@ -2,7 +2,7 @@
 // chat_message, user_typing, user_stop_typing, disconnect.
 // История и онлайн живут только в памяти процесса.
 import { on } from '../wrap.js';
-import { users } from '../../devices.js';
+import { getUserName } from '../../auth/users.js';
 
 let chatHistory = [];
 const onlineUsers = new Set();
@@ -12,28 +12,12 @@ export function register(socket, io) {
     socket.emit('chat_history', chatHistory)
   }, { ack: false })
 
-  function getUserNameByIp(ip) {
-    if (!ip || ip === 'unknown') return 'Unknown User';
-    
-    const user = users.find(u => u.ip === ip);
-    if (user && user.name) {
-      return user.name;
-    }
-    
-    const ipParts = ip.split('.');
-    const lastPart = ipParts.length > 0 ? ipParts[ipParts.length - 1] : 'Unknown';
-    return `User_${lastPart}`;
-  }
-  
   on(socket, 'chat_message', (messageData) => {
-    const clientIp = socket.clientIp || 'unknown';
-    const senderName = getUserNameByIp(clientIp);
-    console.log('📨 Creating message:', {
-      clientIp: clientIp,
-      senderName: senderName,
-      text: messageData.text,
-      users: users.length
-    });
+    // clientIp/senderIp/targetIp — исторические имена полей: в них id
+    // пользователя (IP в AUTH_MODE=ip, логин в AUTH_MODE=proxy)
+    const clientIp = socket.userId || 'unknown';
+    const senderName = getUserName(clientIp);
+    console.log('📨 Creating message:', { clientIp, senderName, text: messageData.text });
     const message = {
       id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
       text: messageData.text,
@@ -58,22 +42,23 @@ export function register(socket, io) {
 
   on(socket, 'user_typing', () => {
     socket.broadcast.emit('user_typing', {
-      clientIp: socket.clientIp,
+      clientIp: socket.userId,
+      senderName: getUserName(socket.userId),
       userId: socket.id
     })
   }, { ack: false })
 
   on(socket, 'user_stop_typing', () => {
     socket.broadcast.emit('user_stop_typing', {
-      clientIp: socket.clientIp,
+      clientIp: socket.userId,
+      senderName: getUserName(socket.userId),
       userId: socket.id
     })
   }, { ack: false })
 
-  onlineUsers.add(socket.clientIp)
+  onlineUsers.add(socket.userId)
 
-  const user = users.find(u => u.ip === socket.clientIp);
-  const userName = user ? user.name : `User_${socket.clientIp?.split('.')?.pop() || 'Unknown'}`;
+  const userName = getUserName(socket.userId);
 
   io.emit('online_users', {
     size: onlineUsers.size,
@@ -85,11 +70,10 @@ export function register(socket, io) {
   })
 
   on(socket, 'disconnect', () => {
-    onlineUsers.delete(socket.clientIp)
+    onlineUsers.delete(socket.userId)
     
-    const user = users.find(u => u.ip === socket.clientIp);
-    const userName = user ? user.name : `User_${socket.clientIp?.split('.')?.pop() || 'Unknown'}`;
-    
+    const userName = getUserName(socket.userId);
+
     io.emit('online_users', {
       size: onlineUsers.size,
       users: Array.from(onlineUsers)

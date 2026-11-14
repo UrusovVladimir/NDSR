@@ -1,6 +1,7 @@
 // services/initData.js — начальная синхронизация клиента: sendInitData и
 // sync*ToClient (target — socket или io).
-import { devices, users, wanTypes } from '../devices.js';
+import { devices, wanTypes } from '../devices.js';
+import { publicUsers } from '../auth/users.js';
 import { buildVmListPayload } from './vmService.js';
 import { getPortPowerStatus } from '../actions/getPortPowerStatus.js';
 import { currentModes } from '../state/modes.js';
@@ -68,7 +69,7 @@ async function sendInitData(socket) {
     const wanTypesData = getWanTypesSnapshot();
     
     // ✅ Отправляем статические данные
-    socket.emit('device:users', users);
+    socket.emit('device:users', publicUsers());
     socket.emit('cron:status', getCronStatus());
     socket.emit('vm:list', buildVmListPayload());
     socket.emit('device:wanTypes', wanTypes);

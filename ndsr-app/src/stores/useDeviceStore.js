@@ -37,14 +37,14 @@ export const useDeviceStore = defineStore('devices', () => {
     )
   })
 
-  // ✅ ИСПРАВЛЕННЫЙ userMap - используем ip как идентификатор
   const userMap = computed(() => {
     if (!users.value || !Array.isArray(users.value) || users.value.length === 0) {
       return new Map()
     }
     
-    // Используем ip как идентификатор (как в getUserByIp)
-    return new Map(users.value.map(user => [user.ip, user]))
+    // id — ключ брони (bookedBy): IP в AUTH_MODE=ip, логин в AUTH_MODE=proxy.
+    // Старый бэкенд присылает только ip.
+    return new Map(users.value.map(user => [user.id ?? user.ip, user]))
   })
   const loadAllWanTypes = () => {
     return new Promise((resolve) => {

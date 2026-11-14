@@ -51,7 +51,7 @@ function requireBooking(socket, deviceId) {
     if (!booking) {
         throw new Error('Device is not booked. Book it before performing this operation.');
     }
-    if (booking.bookedBy !== socket.clientIp) {
+    if (booking.bookedBy !== socket.userId) {
         throw new Error('Device is booked by another user.');
     }
     return booking;
@@ -78,7 +78,7 @@ function requireLinkAccess(socket, extenderId, routerId, { disconnect = false } 
         return;
     }
     const routerBooking = deviceBookings.get(routerId);
-    if (routerBooking && routerBooking.bookedBy !== socket.clientIp) {
+    if (routerBooking && routerBooking.bookedBy !== socket.userId) {
         throw new Error('Router is booked by another user.');
     }
 }

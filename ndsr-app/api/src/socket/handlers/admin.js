@@ -27,6 +27,8 @@ import { buildBookingPayload } from '../../services/bookingService.js';
 import { initializeStatusCache, getAllDevicesStatus } from '../../services/statusService.js';
 import { sendInitData, syncMwsStatusesToClient } from '../../services/initData.js';
 import { getSwitchPosition } from '../../services/switchPosition.js';
+import { requireAdminWhenAuthenticated } from '../../services/adminService.js';
+import { publicUsers, assertUsersEditable } from '../../auth/users.js';
 
 // device:list целиком заменяет список на клиенте (setDevices), поэтому
 // без booking/powerStatus после add/remove пропадали все брони в таблице.
@@ -48,6 +50,7 @@ export function register(socket, io) {
   })
 
   on(socket, 'cron:toggle', (newStatus, callback) => {
+    requireAdminWhenAuthenticated(socket);
     console.log("Статус крона:",newStatus)
     if (typeof newStatus !== 'boolean') {
       if (callback.provided) {
@@ -75,6 +78,7 @@ export function register(socket, io) {
 
   on(socket, 'device:reloadConfigs', async (callback) => {
     try {
+      requireAdminWhenAuthenticated(socket);
       console.log('🔄 Starting full config reload...');
       
       // 1. Вызываем reloadConfigs из devices.js
@@ -128,7 +132,7 @@ export function register(socket, io) {
       io.emit('device:list', buildDeviceListPayload());
       
       // Отправляем обновленных пользователей
-      io.emit('device:users', users);
+      io.emit('device:users', publicUsers());
       
       // Отправляем актуальные WAN типы
       io.emit('device:wanTypes', wanTypes);
@@ -212,10 +216,12 @@ export function register(socket, io) {
 
 
   // Добавление/удаление устройств
-  // TODO Этап 5 (S1): add/remove устройств и пользователей — админские операции,
-  // требуют ролей после внедрения авторизации socket.io
+  // S1: add/remove устройств, правка пользователей, cron и reloadConfigs —
+  // при AUTH_MODE=proxy только для администраторов (группа ndsr-admins).
+  // В режиме ip — как раньше, всем (пользователь там не аутентифицирован).
   on(socket, 'device:add', (deviceData, callback) => {
     try {
+      requireAdminWhenAuthenticated(socket);
       const result = addDevice(deviceData);
       if (result.success) {
         io.emit('device:list', buildDeviceListPayload());
@@ -228,6 +234,7 @@ export function register(socket, io) {
 
   on(socket, 'device:remove', (deviceId, callback) => {
     try {
+      requireAdminWhenAuthenticated(socket);
       const result = removeDevice(deviceId);
       if (result.success) {
         deviceStatusCache.delete(deviceId);
@@ -246,9 +253,10 @@ export function register(socket, io) {
 // Управление пользователями
   on(socket, 'user:add', (userData, callback) => {
     try {
+      assertUsersEditable();
       const result = addUser(userData);
       if (result.success) {
-        io.emit('device:users', users);
+        io.emit('device:users', publicUsers());
       }
       callback(result);
     } catch (error) {
@@ -258,9 +266,10 @@ export function register(socket, io) {
 
   on(socket, 'user:remove', (ip, callback) => {
     try {
+      assertUsersEditable();
       const result = removeUser(ip);
       if (result.success) {
-        io.emit('device:users', users);
+        io.emit('device:users', publicUsers());
       }
       callback(result);
     } catch (error) {
@@ -271,13 +280,14 @@ export function register(socket, io) {
 // Обновление имени пользователя
   on(socket, 'user:updateName', (data, callback) => {
     try {
+      assertUsersEditable();
       console.log('✏️ Updating user name:', data);
       
       const result = updateUserName(data.ip, data.newName);
       
       if (result.success) {
         // Отправляем обновленный список всем клиентам
-        io.emit('device:users', users);
+        io.emit('device:users', publicUsers());
       }
       
       callback(result);
@@ -309,11 +319,12 @@ export function register(socket, io) {
   // Перезагрузка конфигурации пользователей
   on(socket, 'user:reload', (callback) => {
     try {
+      assertUsersEditable();
       const result = reloadUsersConfig();
       
       if (result.success) {
         // Отправляем обновленный список всем клиентам
-        io.emit('device:users', users);
+        io.emit('device:users', publicUsers());
       }
       
       callback(result);

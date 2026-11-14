@@ -1,0 +1,17 @@
+# DEV-добавка к compose.yml (машина разработчика):
+#   docker compose -p ndsr_edge_dev -f compose.yml -f dev/compose.dev.yml --env-file dev/.env up -d
+# • бэкенд запускается на хосте (npm run server-dev, :3001) — NPM ходит к нему на 172.17.0.1
+#   (адрес хоста в docker0; имя host.docker.internal не годится: upstream в NPM
+#   резолвится через DNS Docker, а он не знает extra_hosts);
+# • фронт — собранный dist в nginx (как ndsr-app-front на стенде).
+services:
+  dev-front:
+    image: docker.io/library/nginx:1.29-alpine
+    container_name: ndsr-dev-front
+    restart: unless-stopped
+    volumes:
+      - ../../ndsr-app/dist:/usr/share/nginx/html:ro
+      - ./dev/front-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      app:
+        aliases: [ndsr-app-front]

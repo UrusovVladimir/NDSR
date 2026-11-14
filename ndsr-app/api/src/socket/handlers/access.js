@@ -295,7 +295,7 @@ export function register(socket, io) {
     const deviceId = String(data?.deviceId || '');
     requireBooking(socket, deviceId);
     requireNotRival(deviceId);
-    const ip = await setRouterLanIp(deviceId, data?.ip || null, { reason: `manual by ${socket.clientIp}` });
+    const ip = await setRouterLanIp(deviceId, data?.ip || null, { reason: `manual by ${socket.userId}` });
     callback({ success: true, ip });
   });
 

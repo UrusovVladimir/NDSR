@@ -92,7 +92,7 @@ export const useChatStore = defineStore('chat', () => {
         targetIp = null
       } else {
         finalText = `@${mentionedUser.value.name} ${finalText}`
-        targetIp = mentionedUser.value.ip
+        targetIp = mentionedUser.value.id ?? mentionedUser.value.ip
         notifyAll = false
       }
       clearMentionedUser()

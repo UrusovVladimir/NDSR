@@ -57,7 +57,7 @@ export function register(socket, io) {
     const deviceId = String(data?.deviceId || '');
     const routerId = currentModes.get(deviceId)?.routerId || null;
     requireLinkAccess(socket, deviceId, routerId, { disconnect: true });
-    const result = await checkMwsForward(deviceId, { userId: socket.clientIp });
+    const result = await checkMwsForward(deviceId, { userId: socket.userId });
     // Статус в таблице — сразу, не дожидаясь цикла проверки статусов
     if (result.ok) {
       getDeviceStatusWithMode(deviceId)
@@ -72,7 +72,7 @@ export function register(socket, io) {
     const deviceId = String(data?.deviceId || '');
     const routerId = currentModes.get(deviceId)?.routerId || null;
     requireLinkAccess(socket, deviceId, routerId, { disconnect: true });
-    const res = await setDhcpReservation(deviceId, data?.action, { userId: socket.clientIp });
+    const res = await setDhcpReservation(deviceId, data?.action, { userId: socket.userId });
     callback({ success: true, ...res });
   });
 
@@ -175,7 +175,7 @@ export function register(socket, io) {
     let finalRouterPassword = null;
     if (action !== 'disconnect') {
         try {
-            finalRouterPassword = await resolveRouterPassword(routerId, socket.clientIp, routerPassword || null);
+            finalRouterPassword = await resolveRouterPassword(routerId, socket.userId, routerPassword || null);
         } catch (err) {
             console.warn(`🔑 MWS ${action} aborted for ${deviceId} -> ${routerId}: ${err.message}`);
             return callback({ status: 'error', error: err.message });
@@ -186,7 +186,7 @@ export function register(socket, io) {
     // проверяем на самом устройстве до любых изменений (свитч, пробросы).
     // Не удалось спросить — решаем по последнему известному положению.
     if (action === 'connect' && isApSwitchOn(device)) {
-        const position = await detectSwitchPosition(io, deviceId, { clientIp: socket.clientIp })
+        const position = await detectSwitchPosition(io, deviceId, { clientIp: socket.userId })
             ?? getSwitchPosition(deviceId);
         if (position === 'router') {
             console.warn(`🔀 MWS connect refused for ${deviceId}: switch in position A (Router)`);
@@ -450,7 +450,7 @@ export function register(socket, io) {
       
       {
         const explicit = password ? { [deviceId]: password } : {};
-        const candidates = getPasswordCandidates(deviceId, socket.clientIp, explicit);
+        const candidates = getPasswordCandidates(deviceId, socket.userId, explicit);
         const authUrl = getDeviceUrl(deviceId, 'auth');
         
         try {
@@ -514,7 +514,7 @@ export function register(socket, io) {
       let extenderPasswordToSet = null;
       if (mode === 'extender_connect') {
         try {
-          finalRouterPassword = await resolveRouterPassword(routerId, socket.clientIp, routerPassword || null);
+          finalRouterPassword = await resolveRouterPassword(routerId, socket.userId, routerPassword || null);
           if (extenderPasswordMode === 'custom') {
             if (typeof extenderPassword !== 'string' || extenderPassword.length < 4) {
               throw new Error('Extender password must be at least 4 characters');
@@ -742,7 +742,7 @@ export function register(socket, io) {
         // 🔑 Явный пароль от клиента + цепочка сохранённых кандидатов
         const checkUrl = getDeviceUrl(deviceId, 'auth');
         const explicit = password ? { [deviceId]: password } : {};
-        const candidates = getPasswordCandidates(deviceId, socket.clientIp, explicit);
+        const candidates = getPasswordCandidates(deviceId, socket.userId, explicit);
 
         if (candidates.length === 0) {
             return callback({ 

@@ -17,13 +17,13 @@ export function register(socket, io) {
 
   // { consumerId, upstreamId } → подсети, конфликт, предложение
   on(socket, 'lanWan:plan', async (data, callback) => {
-    const plan = await planLanWan(socket.clientIp, String(data?.consumerId || ''), String(data?.upstreamId || ''));
+    const plan = await planLanWan(socket.userId, String(data?.consumerId || ''), String(data?.upstreamId || ''));
     callback({ success: true, plan });
   });
 
   // { consumerId, upstreamId, lan: { mode: 'keep'|'auto'|'manual', ip? } }
   on(socket, 'lanWan:apply', async (data, callback) => {
-    const result = await applyLanWan(io, socket.clientIp, String(data?.consumerId || ''),
+    const result = await applyLanWan(io, socket.userId, String(data?.consumerId || ''),
       String(data?.upstreamId || ''), data?.lan || { mode: 'auto' });
     callback({ success: true, ...result });
   });

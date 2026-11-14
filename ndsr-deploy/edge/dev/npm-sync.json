@@ -1,0 +1,21 @@
+{
+  "npmUrl": "http://127.0.0.1:18081",
+  "baseDomain": "ndsr.localhost",
+  "publicPort": 18443,
+  "upstreams": {
+    "frontend": "http://ndsr-app-front:80",
+    "backend": "http://172.17.0.1:3001",
+    "guacamole": "http://172.17.0.1:3006"
+  },
+  "devices": {
+    "file": "../../../ndsr-app/api/devices.json",
+    "mode": "url"
+  },
+  "certificate": {
+    "type": "custom",
+    "name": "ndsr-dev-wildcard",
+    "certFile": "state/certs/wildcard.crt",
+    "keyFile": "state/certs/wildcard.key"
+  },
+  "hsts": false
+}

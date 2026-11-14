@@ -1,0 +1,417 @@
+# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json
+#
+# Конфигурация Authentik для портала NDSR. Применяется автоматически воркером
+# Authentik при старте и при изменении файла (каталог /blueprints/ndsr).
+# Параметры приходят из переменных окружения NDSR_* (compose.yml → .env).
+#
+# Что создаёт:
+#   • группы ndsr-users (доступ к порталу) и ndsr-admins (доступ + админ-функции портала);
+#   • прокси-провайдер «forward auth на весь домен» и приложение NDSR;
+#   • политику доступа: только участники ndsr-users / ndsr-admins;
+#   • вход через Google и Yandex (включаются, если заданы ключи);
+#   • обязательную вторую ступень (TOTP / ключ WebAuthn), если NDSR_MFA_REQUIRED=true;
+#   • защиту от перебора (политика репутации) и требования к паролю.
+#
+# Подробно: docs/auth/authentik.md
+version: 1
+metadata:
+  name: NDSR portal
+  labels:
+    blueprints.goauthentik.io/description: "NDSR: forward auth, groups, SSO (Google/Yandex), MFA"
+context:
+  # Любое непустое значение (true) — MFA обязательна; пустое — по желанию.
+  # Строку "false" blueprint не отличает от "true", поэтому отключение —
+  # только пустым значением (ошибка в настройке оставит MFA включённой).
+  mfa_required: !If [!Env [NDSR_MFA_REQUIRED, "true"], true, false]
+  google_enabled: !If [!Env [NDSR_GOOGLE_CLIENT_ID, ""], true, false]
+  yandex_enabled: !If [!Env [NDSR_YANDEX_CLIENT_ID, ""], true, false]
+entries:
+  # ------------------------------------------------------------ брендинг
+  - model: authentik_brands.brand
+    state: present
+    identifiers:
+      domain: authentik-default
+    attrs:
+      branding_title: NDSR
+
+  # ---------------------------------------------------------------- группы
+  - model: authentik_core.group
+    id: group-users
+    identifiers:
+      name: ndsr-users
+    attrs:
+      attributes:
+        notes: "Пользователи портала NDSR. Без членства в группе войти в портал нельзя."
+  - model: authentik_core.group
+    id: group-admins
+    identifiers:
+      name: ndsr-admins
+    attrs:
+      attributes:
+        notes: "Администраторы портала NDSR (Bulk Power/Reset и т.п.). Это НЕ администраторы Authentik."
+
+  # -------------------------------------------- вторая ступень (MFA)
+  # Используется и при входе по паролю (default-authentication-flow), и при
+  # входе через Google/Yandex (наш ndsr-source-authentication ниже).
+  # configure — у кого нет TOTP/WebAuthn, тому предложат завести прямо при входе.
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: stage-mfa
+    identifiers:
+      name: default-authentication-mfa-validation
+    attrs:
+      device_classes: [totp, webauthn, static]
+      not_configured_action: !If [!Context mfa_required, configure, skip]
+      configuration_stages:
+        - !Find [authentik_stages_authenticator_totp.authenticatortotpstage, [name, default-authenticator-totp-setup]]
+        - !Find [authentik_stages_authenticator_webauthn.authenticatorwebauthnstage, [name, default-authenticator-webauthn-setup]]
+      webauthn_user_verification: preferred
+      # Повторно спрашивать второй фактор при каждом входе
+      last_auth_threshold: seconds=0
+
+  # ---------------------------------------- защита от перебора паролей
+  # Каждая неудачная попытка входа уменьшает «репутацию» пары (логин, IP)
+  # на 1, успешная — увеличивает (пределы -5…+5; запись живёт NDSR_LOCKOUT_SECONDS,
+  # по умолчанию 30 мин — AUTHENTIK_REPUTATION__EXPIRY в compose.yml).
+  # Политика суммирует баллы всех записей с IP клиента: 5 неудач с одного
+  # адреса — и вход с него закрыт, пока записи не истекут (или админ не
+  # удалит их: Admin → Events → Reputation scores).
+  # По логину не проверяем: сумма по логину включает «плюсы» успешных входов
+  # владельца с других адресов и перебор не останавливает.
+  # Политика в Authentik «срабатывает» при ПЛОХОЙ репутации (рассчитана на
+  # показ капчи), поэтому привязка к потоку инвертирована (negate).
+  - model: authentik_policies_reputation.reputationpolicy
+    id: policy-reputation
+    identifiers:
+      name: ndsr-login-reputation
+    attrs:
+      check_ip: true
+      check_username: false
+      threshold: -5
+  - model: authentik_policies.policybinding
+    identifiers:
+      # Привязка к чужому потоку — по его pbm_uuid (у Flow он не равен pk)
+      target: !Find [authentik_policies.policybindingmodel, [flow__slug, default-authentication-flow]]
+      policy: !KeyOf policy-reputation
+      order: 50
+    attrs:
+      negate: true
+  # После 5 неверных паролей подряд поток входа начинается заново
+  - model: authentik_stages_password.passwordstage
+    identifiers:
+      name: default-authentication-password
+    attrs:
+      failed_attempts_before_cancel: 5
+
+  # Требования к паролю локальных пользователей (при смене пароля)
+  - model: authentik_policies_password.passwordpolicy
+    identifiers:
+      name: default-password-change-password-policy
+    attrs:
+      password_field: password
+      length_min: 12
+      check_static_rules: true
+      check_zxcvbn: true
+      zxcvbn_score_threshold: 3
+      # Проверка по базе утечек (HIBP) ходит в интернет — по умолчанию выкл.
+      check_have_i_been_pwned: false
+      error_message: "Пароль слишком простой: минимум 12 символов, без словарных слов и простых последовательностей."
+
+  # ------------------------------------------ потоки для Google / Yandex
+  # Вход существующего пользователя через внешний аккаунт: MFA → вход.
+  - model: authentik_flows.flow
+    id: flow-source-auth
+    identifiers:
+      slug: ndsr-source-authentication
+    attrs:
+      name: NDSR — вход через внешний аккаунт
+      title: NDSR
+      designation: authentication
+      authentication: require_unauthenticated
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-if-sso
+    identifiers:
+      name: ndsr-source-if-sso
+    attrs:
+      expression: |
+        # Поток доступен только при возврате от Google/Yandex
+        return ak_is_sso_flow
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf flow-source-auth
+      policy: !KeyOf policy-if-sso
+      order: 0
+  - model: authentik_stages_user_login.userloginstage
+    id: stage-source-login
+    identifiers:
+      name: ndsr-source-login
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow-source-auth
+      order: 10
+    attrs:
+      stage: !KeyOf stage-mfa
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow-source-auth
+      order: 100
+    attrs:
+      stage: !KeyOf stage-source-login
+
+  # Первый вход через внешний аккаунт: проверка домена почты → (имя
+  # пользователя, если провайдер его не дал) → создание пользователя →
+  # MFA → вход. Новый пользователь НЕ состоит в ndsr-users, поэтому в портал
+  # не попадёт, пока администратор не добавит его в группу.
+  - model: authentik_flows.flow
+    id: flow-source-enroll
+    identifiers:
+      slug: ndsr-source-enrollment
+    attrs:
+      name: NDSR — первый вход через внешний аккаунт
+      title: NDSR
+      designation: enrollment
+      authentication: require_unauthenticated
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf flow-source-enroll
+      policy: !KeyOf policy-if-sso
+      order: 0
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-email-domain
+    identifiers:
+      name: ndsr-source-email-domain
+    attrs:
+      expression: !Format
+        - |
+          # Разрешённые домены почты для саморегистрации через Google/Yandex
+          # (NDSR_SSO_ALLOWED_DOMAINS через запятую; пусто — любой домен).
+          allowed = [d.strip().lower() for d in "%s".split(",") if d.strip()]
+          if not allowed:
+              return True
+          info = context.get("oauth_userinfo") or {}
+          email = (info.get("email") or info.get("default_email") or "").lower()
+          verified = info.get("email_verified", True)
+          if email and verified is not False and email.rsplit("@", 1)[-1] in allowed:
+              return True
+          ak_message("Регистрация разрешена только для адресов: " + ", ".join(allowed))
+          return False
+        - !Env [NDSR_SSO_ALLOWED_DOMAINS, ""]
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf flow-source-enroll
+      policy: !KeyOf policy-email-domain
+      order: 10
+  - model: authentik_stages_prompt.prompt
+    id: prompt-username
+    identifiers:
+      name: ndsr-source-field-username
+    attrs:
+      field_key: username
+      label: Имя пользователя
+      type: username
+      required: true
+      placeholder: Имя пользователя
+      order: 100
+  - model: authentik_stages_prompt.promptstage
+    id: stage-source-prompt
+    identifiers:
+      name: ndsr-source-prompt
+    attrs:
+      fields: [!KeyOf prompt-username]
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-if-no-username
+    identifiers:
+      name: ndsr-source-if-no-username
+    attrs:
+      expression: |
+        # Спрашиваем имя, только если провайдер его не прислал
+        return "username" not in context.get("prompt_data", {})
+  - model: authentik_stages_user_write.userwritestage
+    id: stage-source-write
+    identifiers:
+      name: ndsr-source-write
+    attrs:
+      user_creation_mode: always_create
+      create_users_as_inactive: false
+  - model: authentik_flows.flowstagebinding
+    id: binding-source-prompt
+    identifiers:
+      target: !KeyOf flow-source-enroll
+      order: 10
+    attrs:
+      stage: !KeyOf stage-source-prompt
+      re_evaluate_policies: true
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf binding-source-prompt
+      policy: !KeyOf policy-if-no-username
+      order: 0
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow-source-enroll
+      order: 20
+    attrs:
+      stage: !KeyOf stage-source-write
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow-source-enroll
+      order: 30
+    attrs:
+      stage: !KeyOf stage-mfa
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf flow-source-enroll
+      order: 100
+    attrs:
+      stage: !KeyOf stage-source-login
+
+  # ------------------------------------------------------------- Google
+  # Ключи: Google Cloud Console → APIs & Services → Credentials → OAuth client
+  # (Web application), redirect URI: <NDSR_AUTH_URL>/source/oauth/callback/google/
+  - model: authentik_sources_oauth.oauthsource
+    id: source-google
+    identifiers:
+      slug: google
+    attrs:
+      name: Google
+      provider_type: google
+      enabled: !Context google_enabled
+      consumer_key: !If [!Context google_enabled, !Env [NDSR_GOOGLE_CLIENT_ID, ""], not-configured]
+      consumer_secret: !If [!Context google_enabled, !Env [NDSR_GOOGLE_CLIENT_SECRET, ""], not-configured]
+      authentication_flow: !KeyOf flow-source-auth
+      enrollment_flow: !KeyOf flow-source-enroll
+      # Связь с пользователем — только по id внешнего аккаунта. Связывание
+      # «по совпадению почты» не используем: это путь к захвату чужой учётки.
+      user_matching_mode: identifier
+      pkce: S256
+
+  # ------------------------------------------------------------- Yandex
+  # Yandex ID — обычный OAuth 2.0 (не OIDC), поэтому тип openidconnect с
+  # явными адресами и своим разбором профиля. Ключи: https://oauth.yandex.ru/client/new
+  # (права «Доступ к адресу почты» и «Доступ к логину, имени и фамилии»),
+  # Redirect URI: <NDSR_AUTH_URL>/source/oauth/callback/yandex/
+  - model: authentik_sources_oauth.oauthsourcepropertymapping
+    id: mapping-yandex
+    identifiers:
+      name: ndsr-yandex-profile
+    attrs:
+      expression: |
+        # Ответ https://login.yandex.ru/info?format=json
+        return {
+            "username": info.get("login"),
+            "email": info.get("default_email"),
+            "name": info.get("real_name") or info.get("display_name") or info.get("login"),
+        }
+  - model: authentik_sources_oauth.oauthsource
+    id: source-yandex
+    identifiers:
+      slug: yandex
+    attrs:
+      name: Yandex
+      provider_type: openidconnect
+      enabled: !Context yandex_enabled
+      consumer_key: !If [!Context yandex_enabled, !Env [NDSR_YANDEX_CLIENT_ID, ""], not-configured]
+      consumer_secret: !If [!Context yandex_enabled, !Env [NDSR_YANDEX_CLIENT_SECRET, ""], not-configured]
+      authorization_url: https://oauth.yandex.ru/authorize
+      access_token_url: https://oauth.yandex.ru/token
+      profile_url: https://login.yandex.ru/info?format=json
+      # «*» в начале — не добавлять стандартные scope OIDC (openid/email/profile),
+      # Yandex их не знает
+      additional_scopes: "*login:email login:info"
+      authorization_code_auth_method: post_body
+      authentication_flow: !KeyOf flow-source-auth
+      enrollment_flow: !KeyOf flow-source-enroll
+      user_matching_mode: identifier
+      user_property_mappings: [!KeyOf mapping-yandex]
+
+  # Кнопки Google/Yandex на странице входа (показываются только включённые)
+  - model: authentik_stages_identification.identificationstage
+    identifiers:
+      name: default-authentication-identification
+    attrs:
+      sources: [!KeyOf source-google, !KeyOf source-yandex]
+      show_source_labels: true
+      # Не подсказывать, существует ли такой логин
+      pretend_user_exists: true
+      show_matched_user: false
+
+  # ------------------------------------------- прокси-провайдер и приложение
+  # Режим forward_domain: одна сессия на весь домен NDSR_BASE_DOMAIN
+  # (портал, роутеры, noVNC). Проверку делает встроенный outpost Authentik,
+  # NPM спрашивает его через auth_request.
+  - model: authentik_providers_proxy.proxyprovider
+    id: provider
+    identifiers:
+      name: ndsr-forward-auth
+    attrs:
+      mode: forward_domain
+      external_host: !Env NDSR_AUTH_URL
+      cookie_domain: !Env NDSR_BASE_DOMAIN
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      # Сколько живёт вход в портал без повторного логина
+      access_token_validity: !Format ["hours=%s", !Env [NDSR_SESSION_HOURS, "12"]]
+      intercept_header_auth: false
+      basic_auth_enabled: false
+
+  - model: authentik_core.application
+    id: app
+    identifiers:
+      slug: ndsr
+    attrs:
+      name: NDSR
+      provider: !KeyOf provider
+      meta_launch_url: !Env NDSR_PORTAL_URL
+      meta_description: Портал стенда техподдержки
+      policy_engine_mode: any
+
+  # Доступ к приложению — только группам ndsr-users и ndsr-admins
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-access
+    identifiers:
+      name: ndsr-access
+    attrs:
+      expression: |
+        user = request.user
+        if ak_is_group_member(user, name="ndsr-users") or ak_is_group_member(user, name="ndsr-admins"):
+            return True
+        ak_message("Нет доступа к порталу NDSR. Попросите администратора добавить вас в группу ndsr-users.")
+        return False
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf app
+      policy: !KeyOf policy-access
+      order: 0
+
+  # Встроенный outpost обслуживает наш провайдер. authentik_host — адрес
+  # Authentik для браузера: на него outpost отправляет на вход (без него —
+  # http://localhost/…). config задаётся целиком — остальное по умолчанию.
+  - model: authentik_outposts.outpost
+    state: present
+    identifiers:
+      managed: goauthentik.io/outposts/embedded
+    attrs:
+      providers: [!KeyOf provider]
+      config:
+        authentik_host: !Env NDSR_AUTH_URL
+        authentik_host_browser: ""
+        authentik_host_insecure: false
+        log_level: info
+        refresh_interval: minutes=5
+        object_naming_template: ak-outpost-%(name)s
+        docker_labels: null
+        docker_network: null
+        docker_map_ports: true
+        container_image: null
+        kubernetes_replicas: 1
+        kubernetes_namespace: default
+        kubernetes_ingress_annotations: {}
+        kubernetes_ingress_secret_name: authentik-outpost-tls
+        kubernetes_ingress_class_name: null
+        kubernetes_ingress_path_type: null
+        kubernetes_httproute_annotations: {}
+        kubernetes_httproute_parent_refs: []
+        kubernetes_service_type: ClusterIP
+        kubernetes_disabled_components: []
+        kubernetes_image_pull_secrets: []
+        kubernetes_json_patches: null
+        kubernetes_disable_x509_strict: false

@@ -1,0 +1,174 @@
+# Входной узел портала NDSR: Nginx Proxy Manager (NPM) + Authentik.
+#
+#   браузер ──HTTPS──► NPM :443 ──auth_request──► Authentik (вошёл ли?)
+#                         │
+#                         ├─► портал: статика (frontend), /socket.io/ /api/ /guacamole/ (backend)
+#                         ├─► веб роутеров:  <slug>.<домен>     → <контейнер>:<порт веба>
+#                         └─► noVNC:         vnc-<slug>.<домен> → <контейнер>:6080
+#
+# Документация: docs/auth/ (начать с README.md).
+# Запуск: docker compose -p ndsr_edge --env-file .env up -d
+# Все переменные — в .env (образец .env.example, для 196 — stands/196/edge.env.example).
+name: ndsr_edge
+
+services:
+  # ---------------------------------------------------------------- NPM
+  # Кладёт общие файлы nginx из репозитория (npm/custom/: http_top.conf и
+  # сниппеты ndsr/*.conf) в /data/nginx/custom/ до старта NPM. Смонтировать
+  # их напрямую нельзя: NPM при старте делает chown -R по /data и
+  # /etc/nginx/conf.d и падает на файлах «только для чтения».
+  npm-init:
+    image: docker.io/library/busybox:1.37
+    container_name: ndsr-npm-init
+    command: ["sh", "-c", "mkdir -p /data/nginx/custom && rm -rf /data/nginx/custom/ndsr && cp -r /src/. /data/nginx/custom/"]
+    volumes:
+      - ${EDGE_STATE:-./state}/npm/data:/data
+      - ./npm/custom:/src:ro
+    network_mode: none
+    restart: "no"
+
+  npm:
+    image: docker.io/jc21/nginx-proxy-manager:${NPM_TAG:-2.16.0}
+    container_name: ndsr-npm
+    restart: unless-stopped
+    ports:
+      - "${NPM_HTTP_BIND:-0.0.0.0:80}:80"
+      - "${NPM_HTTPS_BIND:-0.0.0.0:443}:443"
+      # Админка NPM — только с самого хоста (ssh -L 8181:127.0.0.1:81 ...)
+      - "${NPM_ADMIN_BIND:-127.0.0.1:81}:81"
+    environment:
+      TZ: Europe/Moscow
+      DISABLE_IPV6: "true"
+      # Первый администратор NPM (используется только при пустой базе)
+      INITIAL_ADMIN_EMAIL: ${NPM_ADMIN_EMAIL:?NPM_ADMIN_EMAIL required}
+      INITIAL_ADMIN_PASSWORD: ${NPM_ADMIN_PASSWORD:?NPM_ADMIN_PASSWORD required}
+    volumes:
+      - ${EDGE_STATE:-./state}/npm/data:/data
+      - ${EDGE_STATE:-./state}/npm/letsencrypt:/etc/letsencrypt
+    # Фиксированные адреса во всех сетях: по ним файрвол закрывает админку
+    # NPM (:81) от контейнеров (docs/auth/deploy-196.md, шаг 9)
+    networks:
+      edge:
+        ipv4_address: ${NPM_EDGE_IP:-10.10.250.10}
+      app:
+        ipv4_address: ${NPM_APP_IP:?NPM_APP_IP required}
+      devices:
+        ipv4_address: ${NPM_DEVICES_IP:?NPM_DEVICES_IP required}
+    depends_on:
+      npm-init:
+        condition: service_completed_successfully
+      authentik-server:
+        condition: service_started
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  # ---------------------------------------------------------- Authentik
+  authentik-db:
+    image: docker.io/library/postgres:16-alpine
+    container_name: ndsr-authentik-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${PG_PASS:?PG_PASS required}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 30s
+      retries: 5
+      start_period: 20s
+      timeout: 5s
+    volumes:
+      - ${EDGE_STATE:-./state}/authentik/postgres:/var/lib/postgresql/data
+    networks: [authentik]
+    logging: *logging
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.8.5}
+    container_name: ndsr-authentik-server
+    command: server
+    restart: unless-stopped
+    environment: &authentik-env
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS}
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?AUTHENTIK_SECRET_KEY required}
+      # Ничего не отправляем наружу
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+      AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+      AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+      AUTHENTIK_AVATARS: initials
+      # Сколько живёт штраф за неверные пароли (политика репутации, 5 неудач
+      # с одного IP — вход с него закрыт до истечения), секунд
+      AUTHENTIK_REPUTATION__EXPIRY: ${NDSR_LOCKOUT_SECONDS:-1800}
+      # Authentik стоит за NPM: X-Forwarded-For принимаем только из сети edge
+      # (иначе IP для защиты от перебора можно подделать заголовком)
+      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: ${EDGE_SUBNET:-10.10.250.0/24}
+      # Первый вход: пароль akadmin (используется только при пустой базе)
+      AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL:-}
+      AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:-}
+      TZ: Europe/Moscow
+      # ---- параметры blueprint'а authentik/blueprints/ndsr.yaml
+      NDSR_BASE_DOMAIN: ${NDSR_BASE_DOMAIN:?NDSR_BASE_DOMAIN required}
+      NDSR_PORTAL_URL: ${NDSR_PORTAL_URL:?NDSR_PORTAL_URL required}
+      NDSR_AUTH_URL: ${NDSR_AUTH_URL:?NDSR_AUTH_URL required}
+      NDSR_SESSION_HOURS: ${NDSR_SESSION_HOURS:-12}
+      NDSR_MFA_REQUIRED: ${NDSR_MFA_REQUIRED-true}
+      NDSR_SSO_ALLOWED_DOMAINS: ${NDSR_SSO_ALLOWED_DOMAINS:-}
+      NDSR_GOOGLE_CLIENT_ID: ${NDSR_GOOGLE_CLIENT_ID:-}
+      NDSR_GOOGLE_CLIENT_SECRET: ${NDSR_GOOGLE_CLIENT_SECRET:-}
+      NDSR_YANDEX_CLIENT_ID: ${NDSR_YANDEX_CLIENT_ID:-}
+      NDSR_YANDEX_CLIENT_SECRET: ${NDSR_YANDEX_CLIENT_SECRET:-}
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    volumes:
+      - ${EDGE_STATE:-./state}/authentik/data:/data
+      - ${EDGE_STATE:-./state}/authentik/custom-templates:/templates
+    shm_size: 512mb
+    networks: [edge, authentik]
+    logging: *logging
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.8.5}
+    container_name: ndsr-authentik-worker
+    command: worker
+    restart: unless-stopped
+    environment: *authentik-env
+    # docker.sock НЕ монтируется (в официальном compose он есть — для
+    # автоматических outpost'ов). Мы используем только встроенный outpost,
+    # а доступ к docker.sock = root на хосте.
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    volumes:
+      - ${EDGE_STATE:-./state}/authentik/data:/data
+      - ${EDGE_STATE:-./state}/authentik/certs:/certs
+      - ${EDGE_STATE:-./state}/authentik/custom-templates:/templates
+      # Наш blueprint: группы, провайдер, приложение, SSO, MFA
+      - ./authentik/blueprints:/blueprints/ndsr:ro
+    shm_size: 512mb
+    networks: [authentik]
+    logging: *logging
+
+networks:
+  # NPM ↔ Authentik
+  edge:
+    name: ndsr_edge
+    ipam:
+      config: [{ subnet: "${EDGE_SUBNET:-10.10.250.0/24}" }]
+  # Authentik ↔ его база. Не internal: серверу нужен интернет для
+  # обмена кодом на токен с Google/Yandex.
+  authentik:
+    name: ndsr_authentik
+    ipam:
+      config: [{ subnet: "${AUTHENTIK_SUBNET:-10.10.251.0/24}" }]
+  # Сеть портала (frontend/backend) — создаётся compose портала
+  app:
+    name: ${APP_NETWORK:?APP_NETWORK required}
+    external: true
+  # Сеть контейнеров устройств (CFK) — NPM ходит в них по имени контейнера
+  devices:
+    name: ${DEVICES_NETWORK:?DEVICES_NETWORK required}
+    external: true

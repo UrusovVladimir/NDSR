@@ -72,7 +72,7 @@ export function startConsoleCapture(socket, device) {
 
     limitTimer = setTimeout(() => stop('time limit reached'), MAX_MS);
     captures.set(deviceId, { socketId: socket.id, stop });
-    console.log(`🖥️ Console capture ${device.hwId} for ${socket.clientIp}`);
+    console.log(`🖥️ Console capture ${device.hwId} for ${socket.userId}`);
 }
 
 // socketId — останавливаем только свой захват (если указан)

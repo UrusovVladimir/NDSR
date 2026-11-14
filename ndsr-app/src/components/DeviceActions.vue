@@ -195,6 +195,8 @@ import { storeToRefs } from 'pinia'
 import { useToast } from 'primevue/usetoast'
 import { useDeviceActionsStore } from '@/stores/useDeviceActionsStore'
 import Button from 'primevue/button'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { deviceWebUrl, deviceVncUrl, openDeviceWindow } from '@/utils/publicUrls'
 import Dialog from 'primevue/dialog'
 
 const toast = useToast()
@@ -249,6 +251,8 @@ const rival = computed(() => isRival(props.device))
 
 // ✅ Логика доступности кнопок
 const canInitialize = computed(() => isBookedByCurrentUser.value && !isOffline.value)
+// Через NPM при входе через Authentik (utils/publicUrls.js)
+const authStore = useAuthStore()
 const canOpenInterface = computed(() => isBookedByCurrentUser.value && !isOffline.value && props.device.URL)
 const canMwsConnect = computed(() => isBookedByCurrentUser.value && !isOffline.value)
 const canChangeMode = computed(() => isBookedByCurrentUser.value && !isOffline.value)
@@ -286,7 +290,7 @@ const confirmDslReset = () => {
 // ✅ Остальные методы без изменений
 const openVnc = () => {
   const params = `scrollbars=no,resizable=no,status=no,location=no,toolbar=no,menubar=no,width=900,height=600,left=200,top=100`
-  window.open(props.device.vncUrl, props.device.hwId, params)
+  openDeviceWindow(deviceVncUrl(props.device, authStore.info), props.device.hwId, params)
 
   const debianPassword = 'password'
   toast.add({
@@ -303,7 +307,7 @@ const openVnc = () => {
 
 const openDeviceInterface = () => {
   if (props.device.URL && canOpenInterface.value) {
-      window.open(props.device.URL, '_blank')
+      openDeviceWindow(deviceWebUrl(props.device, authStore.info), '_blank')
       toast.add({
           severity: 'info',
           summary: 'Device Interface',

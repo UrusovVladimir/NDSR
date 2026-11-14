@@ -88,7 +88,9 @@ ndsr-app/                  — приложение
       services/            — бизнес-логика (бронь, пароли, статусы, MWS-связки, сброс, ночной cron, docker)
       actions/             — работа с железом и Keenetic API
       utils/               — docker, firewall, IP discovery, лимитер, PersistentMap
+docs/auth/                 — вход в портал (NPM + Authentik): схема, компоненты, выкатка
 ndsr-deploy/
+  edge/                    — входной узел: NPM + Authentik (compose, blueprint, npm-sync, стенд 196, dev)
   Terraform/               — создание VM на ESXi
   Ansible/                 — настройка docker-хоста, CFK-контейнеров, запуск приложения
   Ovftool/                 — вендоренный VMware ovftool (нужен terraform-провайдеру esxi)
@@ -197,7 +199,7 @@ ndsr-deploy/
 
 ### 4.3 REST API (`server.js`)
 
-Авторизации нет.
+Авторизация зависит от `AUTH_MODE` (8.1): в режиме `ip` её нет, в режиме `proxy` каждый запрос к `/api/*` проходит `identify()` (`src/auth/identity.js`): только с IP NPM, с подтверждённым пользователем, с «своим» Origin. `GET /api/auth/me` — кто вошёл (фронт проверяет им сессию).
 
 | Метод и путь | Назначение |
 |---|---|
@@ -206,13 +208,15 @@ ndsr-deploy/
 | `GET /api/files/:filename` | Скачивание (защита от path traversal) |
 | `DELETE /api/files/:filename` | Удаление (и записи о загрузившем) |
 
-IP клиента для HTTP и для socket.io определяется одинаково — `src/utils/clientIp.js` (`TRUST_PROXY_HEADERS` → `X-Real-IP` от nginx). Метаданные загрузок — `src/state/uploadsMeta.js`, файл `UPLOADS_META_PATH` (по умолчанию `uploads_meta.json` рядом с `devices.json`, на стендах это каталог состояния), не в `UPLOAD_DIR`: тот отдаётся по TFTP и показывается списком. Записи файлов, убранных из каталога мимо портала, удаляются при показе списка. Файловый менеджер показывает имя загрузившего по `users.json` (`getUserName`), для неизвестных — «—».
+Пользователь для HTTP и для socket.io определяется одинаково — `src/auth/identity.js` (режим `ip`: `src/utils/clientIp.js`, `TRUST_PROXY_HEADERS` → `X-Real-IP` от nginx). Метаданные загрузок — `src/state/uploadsMeta.js`, файл `UPLOADS_META_PATH` (по умолчанию `uploads_meta.json` рядом с `devices.json`, на стендах это каталог состояния), не в `UPLOAD_DIR`: тот отдаётся по TFTP и показывается списком. Записи файлов, убранных из каталога мимо портала, удаляются при показе списка. Файловый менеджер показывает имя загрузившего по `users.json` (`getUserName`), для неизвестных — «—».
 
 Всё остальное идёт через socket.io (раздел 6).
 
 ### 4.4 Модули: кто за что
 
-**`src/socketHandler.js`** — `resolveClientIp` (идентификация клиента, 8.1) и `setupEvents`, который вызывает `register(socket, io)` у всех модулей `socket/handlers/`. Своих обработчиков в нём больше нет.
+**`src/socketHandler.js`** — `setupEvents`: раскладывает пользователя, определённого в `io.use` (`server.js` → `auth/identity.js`), по `socket.userId` / `socket.remoteIp` / `socket.isAdmin` (8.1), шлёт `CLIENT_IP` и `AUTH_INFO` и вызывает `register(socket, io)` у всех модулей `socket/handlers/`.
+
+**`src/auth/`** — вход (8.1, `docs/auth/backend.md`): `identity.js` (режимы `ip`/`proxy`, доверенные прокси, заголовки Authentik, проверка Origin), `users.js` (справочник имён: `users.json` или `auth_users.json`).
 
 **`src/socket/handlers/*.js`** — обработчики событий по темам; каждый модуль экспортирует `register(socket, io)`:
 
@@ -621,12 +625,22 @@ App.vue
 
 ### 8.1 Идентификация пользователя
 
-Логинов нет, пользователь — это **IP-адрес** (`resolveClientIp`, `socketHandler.js`):
+Два режима, `AUTH_MODE` (подробно — `docs/auth/`):
+
+- **`proxy`** (стенд 172.16.80.196): вход через NPM + Authentik (локальные пользователи, Google, Yandex, обязательная 2FA). Пользователь = логин Authentik из `X-authentik-username`, который NPM ставит после проверки сессии; бэкенд принимает запросы только с `AUTH_TRUSTED_PROXIES` (IP NPM) и с Origin портала. Администратор — группа `ndsr-admins`; ей же в этом режиме доступны `device:add/remove`, `device:reloadConfigs`, `cron:toggle`. Пользователи заводятся в Authentik (`user:*` отклоняются). Сокет раз в `AUTH_SOCKET_RECHECK_MIN` мин переподключается заново через проверку входа. Веб и noVNC устройств — через NPM на поддоменах (`AUTH_DEVICE_WEB_URL`/`AUTH_DEVICE_VNC_URL`).
+- **`ip`** (по умолчанию, 77/78): логинов нет, пользователь — это **IP-адрес**:
 
 - При `TRUST_PROXY_HEADERS=true` IP берётся из `X-Real-IP`, затем из первого адреса `X-Forwarded-For`. Включать только за nginx, который эти заголовки перезаписывает.
 - Иначе — реальный адрес сокета.
 - `VPN_IP_PREFIXES` — только аудит: чужая подсеть даёт в логе `⚠️ Client from unexpected subnet`, но не блокируется.
 - Имена пользователей берутся из `users.json` по IP.
+
+В коде пользователь — `socket.userId` (IP или логин), сетевой адрес браузера — `socket.remoteIp` (только для правила RDP к VM). Событие `CLIENT_IP` несёт `userId`.
+
+- Подключение VM хранит IP, для которого открыт RDP, в `rdpFrom`. `attachedBy` в режиме `proxy` — логин, по нему правило не восстановить. Для старых записей без `rdpFrom` берётся `attachedBy`, если это IPv4.
+- Фронт ищет пользователя по `user.id ?? user.ip` (брони, чат, онлайн-список, упоминания). Поля чата `clientIp`/`targetIp` называются по-старому, но несут `userId`. События набора текста (`user_typing`) передают и `senderName`.
+- Переход стенда `ip` → `proxy`: `ndsr-deploy/edge/scripts/migrate-user-ids.mjs` переводит `bookedBy`/`attachedBy`/`owner`/`uploadedBy` с IP на логины по таблице («IP → логин») при остановленном бэкенде (`docs/auth/deploy-196.md`, шаг 5.3).
+- Домен 196 — `ndsr-stand.ru` (Selectel, DNS-хостинг v2): портал на самом домене, Authentik на `auth.`, устройства на `<slug>.`/`vnc-<slug>.`. Wildcard-сертификат Let's Encrypt выпускает NPM через DNS-01, плагин `selectelv2`; `npm-sync.mjs` собирает credentials из `SELECTEL_ACCOUNT_ID/PROJECT_NAME/USERNAME/PASSWORD` (`certificate.dnsProvider`, ещё `beget` или произвольный `NPM_DNS_CREDENTIALS`), значения с управляющими символами отклоняет.
 
 Если брони «чужие» или кнопки неактивны, первым делом сравнить `CLIENT_IP`, который видит фронт, с `bookedBy` в брони. Типичные причины расхождения — NAT, прокси, смена VPN-адреса.
 
@@ -1087,6 +1101,7 @@ ping -c2 10.10.31.11; nc -vz 10.10.31.11 3389
 | Тестовые VM | `VM_TRUNK_IFACE` (trunk-NIC хоста; по умолчанию определяется сам — родитель существующих VLAN-интерфейсов: в netplan стенда `int` — только id netplan, в системе имя ядра вроде `ens160`), `VM_RDP_IN_IFACE` (`internet`), `VM_RDP_PUBLIC_HOST` (адрес docker-хоста для RDP-клиента), `GUACD_HOST`/`GUACD_PORT`/`GUAC_WS_PORT`/`GUAC_TOKEN_TTL_MS` (RDP в браузере; пустой `GUACD_HOST` — выключено), `VM_RDP_SOURCE_OVERRIDE` (только dev: адрес-источник для RDP-правила вместо IP браузера — dev-бэкенд видит браузер по локальной сети, а mstsc приходит на хост с VPN-адреса) |
 | Логи | `LOG_DIR` (пусто — только stdout), `LOG_MAX_SIZE_MB`, `LOG_MAX_FILES` |
 | Клиенты | `TRUST_PROXY_HEADERS`, `VPN_IP_PREFIXES`, `ADMIN_IPS` (8.13) |
+| Вход (8.1) | `AUTH_MODE` (`ip`/`proxy`), `AUTH_TRUSTED_PROXIES`, `AUTH_PUBLIC_URL`, `AUTH_ALLOWED_ORIGINS`, `AUTH_ADMIN_GROUP`, `AUTH_ACCOUNT_URL`, `AUTH_DEVICE_WEB_URL`, `AUTH_DEVICE_VNC_URL`, `AUTH_USERS_PATH`, `AUTH_SOCKET_RECHECK_MIN` — `docs/auth/backend.md` |
 | Отладка | `DEBUG_BOOKINGS`, `DEBUG_PASSWORDS`, `DEBUG_WAN` |
 | Оборудование | `MOXA_IPS`, `JEROME_IPS`, `JEROME_PORT`, `VES_IP/PORT/LOGIN/PASSWORD`, `SWITCH_IPs`, `SWITCH_WAN_IPs`, `SWITCH_LOGIN/PASSWORD` |
 | Docker host | `SSH_HOST`, `SSH_PORT`, `SSH_USERNAME`, `SSH_PRIVATE_KEY_PATH` |
@@ -1349,7 +1364,8 @@ cd ndsr-app/api && node --env-file=.env -e "import('./src/socketHandler.js')"
 
   Нужно: `git rm --cached`, ротация ключа и паролей, при необходимости чистка истории. Также закоммичены `node_modules` (794 файла).
 - **Пароли устройств видны всем пользователям портала — это сделано намеренно**: `devicePassword`, `accessPassword` и суточные пароли приходят каждому клиенту (`device:list`, `device:bookingUpdated`, `device:passwordUpdated`, `DAILY_PASSWORDS`). Портал общий для техподдержки и разработчиков: если следующий пользователь не знает пароль, выставленный предыдущим, устройство пришлось бы сбрасывать, а это потеря времени. Пароли ротируются, поэтому угрозой не считаются. Секретами здесь являются ключи и учётки инфраструктуры (SSH-ключ, коммутаторы, VES, ESXi, Ansible).
-- Аутентификации нет нигде. Пользователь определяется по IP, CORS `*`, REST загрузки и удаления файлов открыт.
+- На 77/78 (`AUTH_MODE=ip`) аутентификации нет: пользователь определяется по IP, CORS `*`, REST загрузки и удаления файлов открыт.
+- На 196 (`AUTH_MODE=proxy`) вход через NPM + Authentik: forward auth на всех адресах (портал, веб и noVNC устройств), 2FA, защита от перебора, проверка Origin, бэкенд доверяет только IP NPM. Модель угроз и остаточные риски — `docs/auth/security.md`. Прямые порты устройств на хосте нужно закрыть файрволом (`docs/auth/deploy-196.md`, шаг 9), иначе вход обходится.
 - Уже сделано (метки `🔒 S*` в коде):
   - SSRF-фильтр в `device:init`;
   - защита от path traversal и санитизация имён файлов;

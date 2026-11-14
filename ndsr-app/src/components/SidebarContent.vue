@@ -56,6 +56,9 @@
         </div>
         <Transition name="dropdown">
           <div v-if="isDeviceMgmtOpen" class="dropdown-content">
+            <!-- При входе через Authentik устройствами и конфигами управляет
+                 только администратор (бэкенд проверяет сам) -->
+            <template v-if="canManage">
             <div class="dropdown-item tool-item" @click="handleReloadConfigs" :class="{ 'disabled-item': isReloading }">
               <i class="pi pi-refresh text-blue-500" :class="{ 'pi-spin': isReloading }"></i>
               <div class="tool-details">
@@ -100,8 +103,13 @@
                 </div>
               </div>
             </Transition>
+            </template>
+            <div v-else class="dropdown-item text-color-secondary">
+              <i class="pi pi-lock"></i>
+              <span>Device management is available to administrators</span>
+            </div>
             
-            <!-- Только администратору (ADMIN_IPS на бэкенде) -->
+            <!-- Только администратору (ADMIN_IPS или группа ndsr-admins на бэкенде) -->
             <template v-if="adminStore.isAdmin">
               <div class="dropdown-divider"></div>
               <div class="dropdown-item tool-item" @click="emit('show-bulk-power')">
@@ -113,7 +121,9 @@
               </div>
             </template>
 
-            <!-- Управление пользователями -->
+            <!-- Управление пользователями (по IP). При входе через Authentik
+                 пользователи заводятся в Authentik — пункты скрыты -->
+            <template v-if="!authStore.isProxy">
             <div class="dropdown-divider"></div>
             <div class="dropdown-item tool-item" @click="openAddUserForm">
               <i class="pi pi-user-plus text-green-500"></i>
@@ -140,6 +150,7 @@
               </span>
             </div>
           </div>
+            </template>
           </div>
         </Transition>
       </div>
@@ -153,12 +164,13 @@
 
 
 <script setup>
-import { ref, inject, watch } from 'vue'
+import { ref, inject, watch, computed } from 'vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import { useToast } from 'primevue/usetoast'
 import { useDeviceStore } from '@/stores/useDeviceStore'
 import { useAdminStore } from '@/stores/useAdminStore'
+import { useAuthStore } from '@/stores/useAuthStore'
 
 const emit = defineEmits([
   'open-faq', 
@@ -172,6 +184,8 @@ const emit = defineEmits([
 const toast = useToast()
 const deviceStore = useDeviceStore()
 const adminStore = useAdminStore()
+const authStore = useAuthStore()
+const canManage = computed(() => !authStore.isProxy || adminStore.isAdmin)
 
 const iperfServer = import.meta.env.VITE_IPERF_SERVER
 const iperfServerPublic = import.meta.env.VITE_IPERF_SERVER_PUBLIC

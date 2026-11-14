@@ -624,6 +624,8 @@ import Dropdown from 'primevue/dropdown'
 import Divider from 'primevue/divider'
 import LanWanPanel from './LanWanPanel.vue'
 import { useDeviceStore } from '@/stores/useDeviceStore'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { deviceWebUrl, openDeviceWindow } from '@/utils/publicUrls'
 import { useModeStore } from '@/stores/useModeStore'
 import { useDeviceActionsStore } from '@/stores/useDeviceActionsStore'
 
@@ -1477,7 +1479,7 @@ const confirmDualWanApply = () => {
 // Открытие интерфейса роутера
 const openRouterInterface = () => {
   if (currentDevice.value && currentDevice.value.URL) {
-    window.open(currentDevice.value.URL, '_blank')
+    openDeviceWindow(deviceWebUrl(currentDevice.value, useAuthStore().info), '_blank')
     toast.add({
       severity: 'info',
       summary: 'Device Interface',

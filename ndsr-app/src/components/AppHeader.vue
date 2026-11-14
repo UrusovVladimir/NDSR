@@ -34,7 +34,9 @@
       />
 
       <div class="header-actions">
+        <!-- При входе через Authentik cron переключает только администратор -->
         <Button 
+          v-if="!authStore.isProxy || adminStore.isAdmin"
           :icon="cronEnabled ? 'pi pi-times' : 'pi pi-stopwatch'" 
           class="action-toggle"
           :class="{ 'cron-enabled': cronEnabled }"
@@ -42,6 +44,19 @@
           v-tooltip.bottom="cronEnabled ? 'Disable auto-reset all devices' : 'Enable auto-reset all devices'"
         />
         
+        <!-- Пользователь (только при входе через Authentik) -->
+        <template v-if="authStore.isProxy">
+          <Button
+            icon="pi pi-user"
+            :label="authStore.displayName"
+            class="action-toggle user-toggle"
+            @click="userMenu.toggle($event)"
+            v-tooltip.bottom="authStore.info?.email || authStore.info?.userId"
+            aria-haspopup="true"
+          />
+          <Menu ref="userMenu" :model="userMenuItems" :popup="true" />
+        </template>
+
         <!-- <Button 
           icon="pi pi-sync" 
           class="action-toggle"
@@ -56,9 +71,29 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import Button from 'primevue/button'
+import Menu from 'primevue/menu'
 import FileManager from '@/components/FileManager.vue'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { useAdminStore } from '@/stores/useAdminStore'
+
+const authStore = useAuthStore()
+const adminStore = useAdminStore()
+const userMenu = ref(null)
+const userMenuItems = computed(() => [
+  {
+    label: authStore.info?.userId || '',
+    items: [
+      ...(authStore.info?.accountUrl ? [{
+        label: 'Account, password & 2FA',
+        icon: 'pi pi-shield',
+        command: () => window.open(authStore.info.accountUrl, '_blank', 'noopener')
+      }] : []),
+      { label: 'Sign out', icon: 'pi pi-sign-out', command: () => authStore.logout() }
+    ]
+  }
+])
 
 const props = defineProps({
   isSidebarOpen: Boolean,
@@ -241,6 +276,19 @@ const openFileManager = () => {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+/* Кнопка пользователя: шире квадратных переключателей, имя обрезается */
+.action-toggle.user-toggle {
+  width: auto;
+  max-width: 14rem;
+  padding: 0 0.75rem;
+}
+
+.action-toggle.user-toggle :deep(.p-button-label) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Единый стиль для всех кнопок-переключателей */

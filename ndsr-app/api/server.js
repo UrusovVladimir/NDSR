@@ -8,7 +8,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { resolveClientIp } from './src/utils/clientIp.js';
+import { identify, isProxyMode, isOriginAllowed, clientAuthInfo } from './src/auth/identity.js';
 import { uploadsMeta } from './src/state/uploadsMeta.js';
 
 // ✅ Получаем текущую директорию
@@ -94,15 +94,43 @@ const app = express();
 // ✅ Middleware для парсинга JSON
 app.use(express.json());
 
-// ✅ CORS для HTTP запросов
-app.use((req, res, next) => {
-    res.header('Access-Control-Allow-Origin', '*');
-    res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
-    if (req.method === 'OPTIONS') {
-        return res.sendStatus(200);
+app.disable('x-powered-by');
+
+// ✅ CORS для HTTP запросов. В AUTH_MODE=proxy CORS не нужен (фронт и API на
+// одном адресе за NPM) и вреден: разрешение «*» не нужно никому, кроме атакующего.
+if (!isProxyMode()) {
+    app.use((req, res, next) => {
+        res.header('Access-Control-Allow-Origin', '*');
+        res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+        res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
+        if (req.method === 'OPTIONS') {
+            return res.sendStatus(200);
+        }
+        next();
+    });
+}
+
+// 🔐 Кто прислал запрос (auth/identity.js). В AUTH_MODE=proxy без
+// подтверждённого NPM/Authentik пользователя — 401, с чужим Origin — 403.
+app.use('/api', (req, res, next) => {
+    if (!isOriginAllowed(req.headers.origin)) {
+        console.warn(`🔐 HTTP ${req.method} ${req.originalUrl}: foreign Origin ${req.headers.origin}`);
+        return res.status(403).json({ success: false, error: 'Forbidden origin' });
     }
+    const who = identify(req.headers, req.socket?.remoteAddress);
+    if (!who.ok) {
+        console.warn(`🔐 HTTP ${req.method} ${req.originalUrl} rejected: ${who.reason}`);
+        return res.status(401).json({ success: false, error: 'Unauthorized' });
+    }
+    req.who = who;
     next();
+});
+
+// Текущий пользователь. Фронт дёргает его, чтобы понять, жива ли сессия
+// (при истёкшей NPM ответит редиректом на страницу входа).
+app.get('/api/auth/me', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(clientAuthInfo(req.who));
 });
 
 // ========== FILE MANAGER API ENDPOINTS ==========
@@ -167,7 +195,7 @@ app.post('/api/upload', (req, res) => {
         }));
 
         // Кто загрузил — для файлового менеджера (uploadedBy в /api/files)
-        const uploadedBy = resolveClientIp(req.headers, req.socket?.remoteAddress);
+        const uploadedBy = req.who.userId;
         const uploadedAt = Date.now();
         for (const f of uploadedFiles) uploadsMeta.set(f.savedName, { uploadedBy, uploadedAt });
 
@@ -257,7 +285,7 @@ app.delete('/api/files/:filename', (req, res) => {
             return res.status(500).json({ error: 'Failed to delete file' });
         }
         uploadsMeta.delete(path.basename(safePath));
-        console.log(`✅ File deleted: ${path.basename(safePath)} by ${resolveClientIp(req.headers, req.socket?.remoteAddress)}`);
+        console.log(`✅ File deleted: ${path.basename(safePath)} by ${req.who.userId}`);
         res.json({ success: true });
     });
 });
@@ -268,9 +296,17 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
     path: "/socket.io/",
-    cors: {
+    // proxy: фронт и сокет на одном адресе — CORS выключен
+    cors: isProxyMode() ? undefined : {
         origin: "*",
         methods: ["GET", "POST"]
+    },
+    // 🔐 Защита от cross-site WebSocket hijacking: cookie сессии браузер
+    // приложит и к сокету с чужого сайта — проверяем Origin
+    allowRequest: (req, callback) => {
+        const ok = isOriginAllowed(req.headers.origin);
+        if (!ok) console.warn(`🔐 socket.io: foreign Origin ${req.headers.origin}`);
+        callback(null, ok);
     },
     pingTimeout: 60000,
     pingInterval: 25000,
@@ -280,6 +316,17 @@ const io = new Server(server, {
 });
 
 initPasswordSystem(io);
+
+// 🔐 Пользователь сокета — до регистрации обработчиков (socketHandler.js)
+io.use((socket, next) => {
+    const who = identify(socket.handshake.headers, socket.handshake.address);
+    if (!who.ok) {
+        console.warn(`🔐 socket.io rejected: ${who.reason}`);
+        return next(new Error('unauthorized'));
+    }
+    socket.data.who = who;
+    next();
+});
 
 io.on("connection", (socket) => {
     console.log(`🔌 New client connected. Total: ${io.engine.clientsCount}`);

@@ -210,14 +210,15 @@ async function attachVm(socket, vmId, deviceId) {
     return withVmLock(vm.id, async () => {
         const key = String(vm.id);
         const current = vmAttachments.get(key);
-        if (current && current.attachedBy !== socket.clientIp && isBookedBy(current.deviceId, current.attachedBy)) {
+        if (current && current.attachedBy !== socket.userId && isBookedBy(current.deviceId, current.attachedBy)) {
             throw new Error('VM is used by another user.');
         }
-        if (current && String(current.deviceId) === String(deviceId) && current.attachedBy === socket.clientIp) {
+        if (current && String(current.deviceId) === String(deviceId) && current.attachedBy === socket.userId) {
             return { alreadyAttached: true };
         }
 
-        const source = requireRdpSource(socket.clientIp);
+        // RDP-правило iptables — по сетевому адресу браузера, не по логину
+        const source = requireRdpSource(socket.remoteIp);
         const target = resolveLanTarget(deviceId);
         if (target.lanVlan === Number(vm.vlan)) {
             throw new Error(`VM ${vm.id} VLAN ${vm.vlan} equals device LAN VLAN — fix vlan in vms.json`);
@@ -225,7 +226,7 @@ async function attachVm(socket, vmId, deviceId) {
         const ssh = await getSsh();
         const bridge = await ensureLanTarget(ssh, target);
 
-        console.log(`🖥️ VM ${vm.id} → device ${deviceId} (bridge ${bridge}${target.lanVlan ? `, LAN VLAN ${target.lanVlan}` : ''}) by ${socket.clientIp}`);
+        console.log(`🖥️ VM ${vm.id} → device ${deviceId} (bridge ${bridge}${target.lanVlan ? `, LAN VLAN ${target.lanVlan}` : ''}) by ${socket.userId}`);
         await attachVlanToBridge(ssh, vm.vlan, bridge);
         await setRdpAccess(ssh, vm, source);
 
@@ -233,7 +234,10 @@ async function attachVm(socket, vmId, deviceId) {
             deviceId: String(deviceId),
             bridge,
             lanVlan: target.lanVlan,
-            attachedBy: socket.clientIp,
+            attachedBy: socket.userId,
+            // IP, для которого открыт RDP. attachedBy — логин в AUTH_MODE=proxy,
+            // по нему правило iptables не восстановить
+            rdpFrom: source,
             attachedAt: Date.now(),
             ip: null,
             ipPending: true
@@ -252,7 +256,7 @@ async function detachVm(vmId, { socket = null, reason = 'manual' } = {}) {
     return withVmLock(key, async () => {
         const a = vmAttachments.get(key);
         if (!a) return { wasAttached: false };
-        if (socket && a.attachedBy !== socket.clientIp) {
+        if (socket && a.attachedBy !== socket.userId) {
             throw new Error('VM is attached by another user.');
         }
         const vm = getVmById(key);
@@ -288,7 +292,7 @@ function getVmAccess(socket, vmId) {
     const vm = getVmById(vmId);
     if (!vm) throw new Error(`VM ${vmId} not found`);
     const a = vmAttachments.get(String(vm.id));
-    if (!a || a.attachedBy !== socket.clientIp) {
+    if (!a || a.attachedBy !== socket.userId) {
         throw new Error('VM is not attached by you.');
     }
     return {
@@ -344,8 +348,12 @@ async function reconcileVms() {
                         await attachVlanToBridge(ssh, vm.vlan, bridge);
                         if (bridge !== a.bridge) vmAttachments.set(String(vm.id), { ...a, bridge });
                     }
-                    const source = rdpSource(a.attachedBy);
-                    if (!(await hasRdpAccess(ssh, vm, source))) {
+                    // rdpFrom нет у подключений, сделанных до AUTH_MODE=proxy:
+                    // тогда attachedBy и был IP
+                    const source = rdpSource(a.rdpFrom || a.attachedBy);
+                    if (!IPV4.test(String(source))) {
+                        console.warn(`⚠️ VM ${vm.id}: no client IP for RDP (attachedBy ${a.attachedBy}) — reattach the VM to restore RDP`);
+                    } else if (!(await hasRdpAccess(ssh, vm, source))) {
                         console.warn(`🔧 VM ${vm.id}: restoring RDP access for ${source}`);
                         await setRdpAccess(ssh, vm, source);
                     }

@@ -128,7 +128,7 @@ const isCurrentUserBooking = computed(() => {
 
 const bookingText = computed(() => {
   if (isCurrentUserBooking.value) return 'Your Booking'
-  const userName = props.users.find(u => u.ip === localBookingStatus.value.bookedBy)?.name
+  const userName = props.users.find(u => (u.id ?? u.ip) === localBookingStatus.value.bookedBy)?.name
   return `Booked by ${userName || localBookingStatus.value.bookedBy}`
 })
 

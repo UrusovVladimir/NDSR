@@ -7,13 +7,13 @@
     </div>
 
     <div class="message-content" :class="{ 'system-message': message.senderType === 'system' }">
-      <!-- Имя и IP отправителя -->
+      <!-- Имя и id отправителя (IP или логин) -->
       <div 
         class="message-sender" 
         v-if="message.senderType !== 'system' && !isMyMessage && message.senderName"
       >
         <span class="sender-name">{{ message.senderName }}</span>
-        <span class="sender-ip">({{ message.clientIp }})</span>
+        <span v-if="message.clientIp !== message.senderName" class="sender-ip">({{ message.clientIp }})</span>
       </div>
 
       <div class="message-text">{{ message.text }}</div>

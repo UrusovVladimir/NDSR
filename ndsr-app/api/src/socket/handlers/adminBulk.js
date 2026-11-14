@@ -89,7 +89,7 @@ async function runAction(io, deviceId, action) {
 
 export function register(socket, io) {
   on(socket, 'admin:whoami', (callback) => {
-    callback({ success: true, isAdmin: isAdmin(socket.clientIp), ip: socket.clientIp });
+    callback({ success: true, isAdmin: isAdmin(socket), ip: socket.userId });
   });
 
   on(socket, 'admin:bulkPower', (data, callback) => {
@@ -105,8 +105,8 @@ export function register(socket, io) {
       }
 
       const jobId = randomUUID();
-      runningJob = { jobId, action, by: socket.clientIp };
-      console.log(`[ADMIN] ${socket.clientIp}: bulk ${action} for ${ids.length} devices: ${ids.join(', ')}`);
+      runningJob = { jobId, action, by: socket.userId };
+      console.log(`[ADMIN] ${socket.userId}: bulk ${action} for ${ids.length} devices: ${ids.join(', ')}`);
       callback({ success: true, jobId, total: ids.length });
 
       (async () => {

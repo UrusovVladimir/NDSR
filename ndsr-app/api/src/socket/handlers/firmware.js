@@ -162,7 +162,7 @@ async function checkOneFirmware(deviceId, userId, passwords) {
 const handleBatchFirmwareCheck = async (socket, io, data, callback) => {
   try {
     const { deviceIds, passwords = {} } = data;
-    const userId = socket.clientIp;
+    const userId = socket.userId;
 
     console.log(`🔄 Batch firmware check for ${deviceIds.length} devices by user ${userId}`);
 
@@ -261,7 +261,7 @@ export function register(socket, io) {
       }
 
       const check = await checkFirmwareOnce(deviceId, () =>
-        executeWithLimit(() => checkOneFirmware(deviceId, socket.clientIp, { [deviceId]: password })));
+        executeWithLimit(() => checkOneFirmware(deviceId, socket.userId, { [deviceId]: password })));
       if (!check.success) {
         throw new Error(check.error || 'Failed to get firmware version');
       }

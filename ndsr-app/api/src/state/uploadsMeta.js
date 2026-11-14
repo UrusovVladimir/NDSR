@@ -1,5 +1,5 @@
 // state/uploadsMeta.js — кто и когда загрузил файл в файловый менеджер.
-// Формат: { "<имя файла в UPLOAD_DIR>": { uploadedBy: "<ip>", uploadedAt: <ms> } }.
+// Формат: { "<имя файла в UPLOAD_DIR>": { uploadedBy: "<id пользователя: IP или логин>", uploadedAt: <ms> } }.
 // Лежит рядом с devices.json (на стендах — каталог состояния), а не в
 // UPLOAD_DIR: тот же каталог отдаётся по TFTP и показывается списком файлов.
 import path from 'path';

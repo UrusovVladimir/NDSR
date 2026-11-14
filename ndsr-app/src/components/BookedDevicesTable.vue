@@ -1234,12 +1234,12 @@
                         <div class="field-group">
                             <label class="field-label">VNC URL</label>
                             <div class="field-value-group">
-                                <span class="field-value url-text">{{ selectedDevice.vncUrl || 'N/A' }}</span>
+                                <span class="field-value url-text">{{ vncUrlOf(selectedDevice) || 'N/A' }}</span>
                                 <Button 
                                     v-if="selectedDevice.vncUrl"
                                     icon="pi pi-copy" 
                                     class="p-button-text p-button-sm copy-btn"
-                                    @click="copyToClipboard(selectedDevice.vncUrl, 'VNC URL')"
+                                    @click="copyToClipboard(vncUrlOf(selectedDevice), 'VNC URL')"
                                 />
                             </div>
                         </div>
@@ -1497,6 +1497,8 @@ import { useLanWanStore } from '@/stores/useLanWanStore'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import OverlayPanel from 'primevue/overlaypanel'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { deviceWebUrl, deviceVncUrl, openDeviceWindow } from '@/utils/publicUrls'
 
 const isCheckingAllFirmwares = ref(false)
 const modeStore = useModeStore()
@@ -2608,9 +2610,14 @@ const refreshDeviceMode = async (deviceId) => {
 
 const isRefreshingMode = (deviceId) => refreshingModes.value.has(deviceId)
 
+// Адреса для браузера: при входе через Authentik — через NPM (поддомены)
+const authStore = useAuthStore()
+const webUrlOf = (device) => deviceWebUrl(device, authStore.info)
+const vncUrlOf = (device) => deviceVncUrl(device, authStore.info)
+
 const openVnc = (device) => {
     const params = `scrollbars=no,resizable=no,status=no,location=no,toolbar=no,menubar=no,width=900,height=600,left=200,top=100`
-    window.open(device.vncUrl, device.hwId, params)
+    openDeviceWindow(vncUrlOf(device), device.hwId, params)
     const debianPassword = 'password'
     toast.add({
         severity: 'info',
@@ -2635,7 +2642,7 @@ const openDeviceInterface = (device) => {
     }
     
     if (device.devicePassword) {
-        window.open(device.URL, '_blank')
+        openDeviceWindow(webUrlOf(device), '_blank')
         toast.add({
             severity: 'info',
             summary: 'Device Interface',
@@ -2646,7 +2653,7 @@ const openDeviceInterface = (device) => {
     }
     
     passwordDialogDevice.value = device
-    pendingDeviceUrl.value = device.URL
+    pendingDeviceUrl.value = webUrlOf(device)
     passwordDialogMode.value = 'open'
     newPassword.value = ''
     passwordError.value = ''
@@ -2771,7 +2778,7 @@ const savePasswordAndOpen = async (password) => {
         
         const changeOnly = isChangePasswordMode.value
         const deviceName = passwordDialogDevice.value.hwId || 'device'
-        const urlToOpen = pendingDeviceUrl.value || passwordDialogDevice.value.URL
+        const urlToOpen = pendingDeviceUrl.value || webUrlOf(passwordDialogDevice.value)
         
         closePasswordDialog()
         
@@ -2787,7 +2794,7 @@ const savePasswordAndOpen = async (password) => {
         }
         
         if (urlToOpen && urlToOpen !== 'null' && urlToOpen !== 'undefined') {
-            window.open(urlToOpen, '_blank')
+            openDeviceWindow(urlToOpen, '_blank')
         } else {
             toast.add({
                 severity: 'error',
@@ -3048,7 +3055,7 @@ const copyAllDetails = (device) => {
         '=== NETWORK INFORMATION ===',
         `IP Address: ${device.ip || 'N/A'}`,
         `Check URL: ${device.checkUrl || 'N/A'}`,
-        `VNC URL: ${device.vncUrl || 'N/A'}`,
+        `VNC URL: ${vncUrlOf(device) || 'N/A'}`,
         `SSH Container: ${device.sshContainer || 'N/A'}`,
         '',
         '=== PORTS & CONFIGURATION ==='

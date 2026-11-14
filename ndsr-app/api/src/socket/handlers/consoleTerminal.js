@@ -51,12 +51,12 @@ export function register(socket) {
         }
       }, { replay: data?.replay !== false });
       const timer = setInterval(() => {
-        if (deviceBookings.get(deviceId)?.bookedBy !== socket.clientIp) {
+        if (deviceBookings.get(deviceId)?.bookedBy !== socket.userId) {
           closeTerminal(deviceId, 'booking ended');
         }
       }, BOOKING_CHECK_MS);
       terminals.set(deviceId, { unsubscribe, timer });
-      console.log(`🖥️ Console window ${device.hwId} → ${target.host}:${target.port} for ${socket.clientIp}`);
+      console.log(`🖥️ Console window ${device.hwId} → ${target.host}:${target.port} for ${socket.userId}`);
 
       // Пароль устройства — кнопка в окне вводит его при логине в консоли.
       // Пароли устройств видны всем пользователям портала by design.
