@@ -1,6 +1,7 @@
 {
   "npmUrl": "http://127.0.0.1:81",
   "baseDomain": "ndsr-stand.ru",
+  "publicPort": 4343,
   "upstreams": {
     "frontend": "http://ndsr-app-front:80",
     "backend": "http://ndsr-app-back:3000",
@@ -11,8 +12,12 @@
     "mode": "auto",
     "vncPort": 6080,
     "overrides": {
-      "4210": { "container": "KN-4210" },
-      "1121": { "container": "KN-1121" }
+      "4210": {
+        "container": "KN-4210"
+      },
+      "1121": {
+        "container": "KN-1121"
+      }
     },
     "exclude": []
   },

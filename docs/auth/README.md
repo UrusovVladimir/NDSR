@@ -60,18 +60,18 @@
 
 | Адрес | Что там | Нужен вход |
 |---|---|---|
-| `https://auth.ndsr-stand.ru` | Authentik: страница входа, личный кабинет, админка | нет (это и есть вход) |
-| `https://ndsr-stand.ru` | портал | да |
-| `https://<slug>.ndsr-stand.ru` | веб-интерфейс устройства, например `nc-4210` | да |
-| `https://vnc-<slug>.ndsr-stand.ru` | noVNC устройства | да |
+| `https://auth.ndsr-stand.ru:4343` | Authentik: страница входа, личный кабинет, админка | нет (это и есть вход) |
+| `https://ndsr-stand.ru:4343` | портал | да |
+| `https://<slug>.ndsr-stand.ru:4343` | веб-интерфейс устройства, например `nc-4210` | да |
+| `https://vnc-<slug>.ndsr-stand.ru:4343` | noVNC устройства | да |
 
 `slug` — это `hwId` устройства в нижнем регистре: `NC-4210` → `nc-4210`.
 
 ## Путь запроса: первый вход
 
-1. Браузер открывает `https://ndsr-stand.ru/`.
+1. Браузер открывает `https://ndsr-stand.ru:4343/`.
 2. NPM не отдаёт страницу сразу, а делает внутренний запрос в outpost Authentik: `/outpost.goauthentik.io/auth/nginx`.
-3. Cookie сессии нет, outpost отвечает `401`, и NPM перенаправляет браузер на `https://auth.ndsr-stand.ru/outpost.goauthentik.io/start?rd=<куда шёл>`.
+3. Cookie сессии нет, outpost отвечает `401`, и NPM перенаправляет браузер на `https://auth.ndsr-stand.ru:4343/outpost.goauthentik.io/start?rd=<куда шёл>`.
 4. Authentik показывает форму входа: логин, пароль (или кнопки Google/Yandex), затем код TOTP. Если второго фактора ещё нет, Authentik сразу предложит его завести (QR-код).
 5. Authentik проверяет, состоит ли пользователь в группе `ndsr-users` или `ndsr-admins`. Если нет — показывает «нет доступа», дальше никуда не пускает.
 6. Authentik ставит cookie сессии на **весь домен** `ndsr-stand.ru` и возвращает браузер на исходный адрес.

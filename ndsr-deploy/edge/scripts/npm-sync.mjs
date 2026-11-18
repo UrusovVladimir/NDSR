@@ -263,10 +263,17 @@ async function ensureCertificate() {
         const provider = c.dnsProvider || 'beget';
         // Значение уходит строкой в ini-файл certbot: перевод строки дописал бы
         // туда лишний ключ, поэтому одна строка без управляющих символов.
+        // Certbot читает файл через configobj: без кавычек «#» начинает комментарий
+        // (пароль обрезается → 401 у DNS-провайдера), «,» превращает значение в список.
+        // Поэтому значение всегда в кавычках; экранирования в configobj нет —
+        // берём вид кавычек, которого нет в самом значении.
         const cred = (name) => {
             const v = need(process.env[name], `env ${name}`);
             if (/[\x00-\x1f\x7f]/.test(v)) throw new Error(`env ${name}: control characters are not allowed`);
-            return v;
+            for (const q of ['"', "'", '"""', "'''"]) {
+                if (!v.includes(q[0]) || (q.length === 3 && !v.includes(q) && !v.endsWith(q[0]))) return q + v + q;
+            }
+            throw new Error(`env ${name}: value contains both """ and ''' — configobj cannot quote it`);
         };
         let credentials;
         if (provider === 'beget') {

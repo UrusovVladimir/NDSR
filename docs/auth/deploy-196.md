@@ -10,9 +10,9 @@
 
 | Адрес | Что |
 |---|---|
-| `https://ndsr-stand.ru` | портал |
-| `https://auth.ndsr-stand.ru` | вход (Authentik) |
-| `https://nc-4210.ndsr-stand.ru`, `https://vnc-nc-4210.ndsr-stand.ru` | веб и noVNC устройства (`slug` = `hwId` в нижнем регистре) |
+| `https://ndsr-stand.ru:4343` | портал |
+| `https://auth.ndsr-stand.ru:4343` | вход (Authentik) |
+| `https://nc-4210.ndsr-stand.ru:4343`, `https://vnc-nc-4210.ndsr-stand.ru:4343` | веб и noVNC устройства (`slug` = `hwId` в нижнем регистре) |
 
 1. **DNS.** Панель Selectel → DNS-хостинг → зона `ndsr-stand.ru`:
    - `A @` → `172.16.80.196`
@@ -76,6 +76,9 @@ cd ~/ndsr-edge
 docker compose -p ndsr_edge --env-file .env up -d authentik-db authentik-server authentik-worker
 docker compose -p ndsr_edge --env-file .env ps        # server и worker → (healthy), 1–2 мин
 docker exec ndsr-authentik-worker ak apply_blueprint ndsr/ndsr.yaml   # без ошибок
+# На чистой установке первая попытка может дать «Blueprint invalid … configuration_stages
+# Invalid pk "None"»: worker применяет наш blueprint раньше встроенного
+# default-authenticator-webauthn-setup. Подождать минуту и повторить команду.
 # пользователи не меняют себе имя/почту/логин (имя видно в бронях и чате)
 docker exec ndsr-authentik-worker ak shell -c "
 from authentik.tenants.models import Tenant
@@ -125,15 +128,15 @@ node scripts/npm-sync.mjs --config stands/196/npm-sync.json --env-file .env
 
 ## 7. Первый администратор
 
-1. `https://auth.ndsr-stand.ru/if/admin/` → войти как `akadmin` / `AUTHENTIK_BOOTSTRAP_PASSWORD`. Authentik сразу попросит завести второй фактор.
+1. `https://auth.ndsr-stand.ru:4343/if/admin/` → войти как `akadmin` / `AUTHENTIK_BOOTSTRAP_PASSWORD`. Authentik сразу попросит завести второй фактор.
 2. Завести свою учётку (Directory → Users), добавить в `ndsr-admins` и в `authentik Admins`. Войти под ней.
 3. `akadmin` деактивировать: Users → akadmin → Deactivate. Это встроенная учётка с известным именем.
 4. Завести остальных сотрудников в `ndsr-users`.
 
 ## 8. Проверка
 
-- `https://ndsr-stand.ru` → страница входа → вход → портал. В шапке ваше имя, у админа видны Device Management и Bulk Power.
-- Забронировать устройство → Open Device Interface открывается на `https://<slug>.ndsr-stand.ru`, VNC — на `https://vnc-<slug>.ndsr-stand.ru`.
+- `https://ndsr-stand.ru:4343` → страница входа → вход → портал. В шапке ваше имя, у админа видны Device Management и Bulk Power.
+- Забронировать устройство → Open Device Interface открывается на `https://<slug>.ndsr-stand.ru:4343`, VNC — на `https://vnc-<slug>.ndsr-stand.ru:4343`.
 - В другом браузере без входа любой из этих адресов уводит на вход.
 - `curl -sI http://172.16.80.196:4210` из VPN по-прежнему отвечает: это закрывается в шаге 9.
 
@@ -164,6 +167,132 @@ sudo iptables -S DOCKER-USER
 - RDP к тестовым VM идёт не в эту сеть, его тоже не затрагивает.
 - Проверка: из VPN `curl -m5 http://172.16.80.196:4210` → timeout, через портал веб открывается.
 - Сделать постоянным: добавить правила в `/etc/iptables/rules.v4` (там же, где остальные) или `sudo netfilter-persistent save`, если правила стенда хранятся так. Перед сохранением сверить с `~/iptables.bak-$TS`, чтобы не записать лишнего.
+
+## Смена домена
+
+Код портала, NPM-скрипта и blueprint от домена не зависят: домен прописан только в конфигах. Учётки, группы и TOTP хранятся в базе Authentik и при смене домена сохраняются. Сессии сбрасываются (cookie привязана к домену), все входят заново. Ключи WebAuthn/passkey привязаны к домену, их пользователям придётся завести заново.
+
+### Требование к новому имени
+
+Порталу нужна **своя зона с wildcard**: `<домен>` + `*.<домен>`. Под ней живут `auth.`, `<slug>.` и `vnc-<slug>.`, и на весь `<домен>` ставится cookie сессии Authentik (`forward_domain`).
+
+- Подходит отдельный поддомен, например `ndsr.tbd9.xyz` → `auth.ndsr.tbd9.xyz`, `nc-4210.ndsr.tbd9.xyz`.
+- Не подходит «плоская» схема в общей зоне (`ndsr.tbd9.xyz`, `ndsr-auth.tbd9.xyz`, …). Cookie сессии тогда пришлось бы ставить на весь `tbd9.xyz`, и браузер отдавал бы её всем чужим сервисам этой зоны.
+- Сертификат `*.tbd9.xyz` **не покрывает** `*.ndsr.tbd9.xyz`: wildcard действует на один уровень. На `ndsr.tbd9.xyz` + `*.ndsr.tbd9.xyz` нужен отдельный сертификат. Его выпуск требует DNS-challenge, то есть API DNS-хостинга зоны `tbd9.xyz`.
+
+Ниже `NEW` = новый домен (например, `ndsr.tbd9.xyz`), `OLD` = `ndsr-stand.ru`.
+
+### Вариант 1. Внешний NPM на 443 перед нашим (основной)
+
+Схема: браузер → `https://NEW` (внешний NPM, :443, его сертификат) → `https://172.16.80.196:4343` (наш NPM: forward auth, маршрутизация по `Host`) → Authentik / портал / устройства.
+
+**1. DNS** (у владельца зоны `tbd9.xyz`): `A ndsr` и `A *.ndsr` → публичный IP внешнего NPM. Проверка: `dig +short NEW A`, `dig +short auth.NEW A`, `dig +short test123.NEW A`. Все три должны вернуть один IP.
+
+**2. Сертификат на внешнем NPM** для `NEW` и `*.NEW` (Let's Encrypt DNS-challenge в зоне `tbd9.xyz`).
+
+**3. Хосты на внешнем NPM.** Два хоста, оба на наш NPM по **https**:
+
+```json
+"ndsr.tbd9.xyz": {
+    "location": "tb",
+    "redirectHttp": true,
+    "proxyHttps": "https://172.16.80.196:4343",
+    "ssl": "use:ndsr.tbd9.xyz"
+},
+"*.ndsr.tbd9.xyz": {
+    "location": "tb",
+    "redirectHttp": true,
+    "proxyHttps": "https://172.16.80.196:4343",
+    "ssl": "use:ndsr.tbd9.xyz"
+}
+```
+
+Требования к этим хостам. Названия ключей зависят от вашего формата, по сути нужно следующее:
+- **Upstream по `https://`, не `http://`.** Наш NPM на всех хостах форсирует HTTPS: если прийти к нему по `http`, он ответит редиректом на тот же адрес, и получится бесконечный цикл. Проверку сертификата upstream внешний NPM по умолчанию не делает, поэтому наш сертификат на внутреннем участке может быть любым (см. п. 5).
+- **Websocket включён** (Allow Websocket Support): на нём работают Socket.IO портала, noVNC и Guacamole.
+- **`Host` передаётся как есть.** NPM делает это по умолчанию. По `Host` наш NPM решает, куда отправить запрос: портал, auth или устройство.
+- **Wildcard-хост `*.NEW`** закрывает сразу все устройства. Новые устройства на внешнем NPM добавлять не нужно.
+
+Проверка с хоста внешнего NPM, что сеть пропускает: `curl -skI https://172.16.80.196:4343 -H 'Host: NEW'` → `302` на `https://auth.NEW/...` (после шага 4 на 196).
+
+**4. Конфиги на 196** (бэкапы, как в шаге 1):
+
+| Файл | Было | Стало |
+|---|---|---|
+| `~/ndsr-edge/.env` | `NDSR_BASE_DOMAIN=OLD`<br>`NDSR_PORTAL_URL=https://OLD:4343`<br>`NDSR_AUTH_URL=https://auth.OLD:4343` | `NDSR_BASE_DOMAIN=NEW`<br>`NDSR_PORTAL_URL=https://NEW`<br>`NDSR_AUTH_URL=https://auth.NEW` |
+| `~/ndsr-edge/stands/196/npm-sync.json` | `"baseDomain": "OLD"`, `"publicPort": 4343` | `"baseDomain": "NEW"`, `"publicPort": 443` |
+| `~/ndsr-app-backend.env` | `AUTH_PUBLIC_URL=https://OLD:4343`<br>`AUTH_ACCOUNT_URL=https://auth.OLD:4343/if/user/`<br>`AUTH_DEVICE_WEB_URL=https://{slug}.OLD:4343`<br>`AUTH_DEVICE_VNC_URL=https://vnc-{slug}.OLD:4343` | те же адреса с `NEW` и **без** `:4343` |
+
+`publicPort` — порт, который видит браузер, а не порт нашего NPM. Из него скрипт строит адрес редиректа на вход. После переезда браузер ходит на внешний NPM, на 443. URL в `.env` и в бэкенде тоже без порта по той же причине.
+
+**5. Сертификат нашего NPM.** В `npm-sync.json` → `certificate` выбрать одно из трёх:
+- `letsencrypt-dns` с плагином DNS-хостинга зоны `tbd9.xyz`, если к ней дадут API. Для Selectel это `selectelv2` и учётные данные `SELECTEL_*` в `.env`. Для другого провайдера — его плагин и `NPM_DNS_CREDENTIALS` ([npm.md](npm.md)).
+- `custom`: копия сертификата с внешнего NPM (`certFile`/`keyFile`). Его придётся перезаливать раз в 90 дней (`--upload-cert`), но если забыть, работа не сломается, потому что внешний NPM сертификат upstream не проверяет.
+- `id` старого сертификата `OLD`. Сработает по той же причине, но имя в сертификате не совпадёт с `NEW`. Годится только на переходный период.
+
+**6. Реальный IP клиента.** Без этого Authentik (журнал входов, ограничение числа попыток) и бэкенд видят все запросы с IP внешнего NPM. Наш NPM должен доверять `X-Forwarded-For` от внешнего:
+
+```bash
+# <EXT_NPM_IP> — адрес, с которого внешний NPM приходит на 196
+cat > ~/ndsr-edge/state/npm/data/nginx/custom/http.conf <<'EOF'
+set_real_ip_from <EXT_NPM_IP>;
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+EOF
+docker exec ndsr-npm nginx -t && docker exec ndsr-npm nginx -s reload
+```
+
+Authentik доверяет `X-Forwarded-For` только от нашего NPM (`AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` = `EDGE_SUBNET`), бэкенд — тоже только от него (`AUTH_TRUSTED_PROXIES`). Эти настройки не меняются.
+
+**7. Применить:**
+
+```bash
+cd ~/ndsr-edge
+docker compose -p ndsr_edge --env-file .env up -d                   # Authentik получит новые NDSR_*
+docker exec ndsr-authentik-worker ak apply_blueprint ndsr/ndsr.yaml # cookie_domain, external_host, launch URL
+node scripts/npm-sync.mjs --config stands/196/npm-sync.json --env-file .env --dry-run
+node scripts/npm-sync.mjs --config stands/196/npm-sync.json --env-file .env
+docker compose -p ndsr_project -f ~/ndsr-app.yml --env-file ~/VARS-APP.env up -d --no-deps --force-recreate backend
+docker logs ndsr-app-back 2>&1 | grep "Auth mode"
+```
+
+- npm-sync создаст хосты `NEW`, `auth.NEW`, `<slug>.NEW`, `vnc-<slug>.NEW` и **сам удалит** свои хосты `*.OLD`: он удаляет всё со своей меткой `# ndsr-managed`, чего нет в текущей конфигурации. В выводе `--dry-run` это строки `🗑️ delete …OLD`. Переключение получается одномоментным: старый адрес перестаёт работать сразу. Сертификат `OLD` остаётся в NPM, его можно удалить вручную (SSH-туннель на `:81`).
+- Проверка, что Authentik принял новый домен:
+  ```bash
+  docker exec -i ndsr-authentik-server ak shell <<'EOF'
+  from authentik.providers.proxy.models import ProxyProvider
+  p = ProxyProvider.objects.get(name="ndsr-forward-auth"); print(p.mode, p.cookie_domain, p.external_host)
+  EOF
+  ```
+  Ожидается: `forward_domain NEW https://auth.NEW`.
+
+**8. Проверка:** шаг 8 выше, с адресами `https://NEW`, `https://<slug>.NEW`. Дополнительно:
+- Authentik → Events → Logs: у входа указан реальный IP пользователя, а не `<EXT_NPM_IP>`.
+- VNC и чат портала работают. Если не работают, на внешнем NPM не включён websocket.
+
+**9. Закрыть старый вход.** Когда всё работает:
+- на Huawei удалить NAT `NDSR_HTTPS` (213.171.53.53:4343) и его security policy;
+- на 196 пускать на `:4343` извне только внешний NPM. ⚠️ Правило меняет прод:
+  ```bash
+  for IF in internet internet2; do
+    sudo iptables -I DOCKER-USER 1 -i $IF -p tcp -m conntrack --ctstate NEW --ctorigdstport 4343 ! -s <EXT_NPM_IP> -j DROP
+  done
+  ```
+  Пока сотрудники в офисе или VPN заходят напрямую на `172.16.80.196:4343`, это правило ставить нельзя, иначе оно их отрежет. Сначала все переходят на `https://NEW`.
+- в зоне `OLD` удалить записи `@` и `*` (или оставить на время переходного периода);
+- Google/Yandex SSO, если уже подключены: в их консолях заменить redirect URI на `https://auth.NEW/source/oauth/callback/<google|yandex>/`.
+
+### Вариант 2. Наш NPM сам смотрит наружу (как сейчас с `OLD`)
+
+Подходит, если DNS нового домена можно направить прямо на 213.171.53.53. Тогда шаги 2, 3, 6 и 9 из варианта 1 не нужны. Остаётся:
+- DNS: `A @` и `A *` новой зоны → 213.171.53.53;
+- сертификат через `letsencrypt-dns` с API DNS-хостинга новой зоны;
+- конфиги из п. 4, но с портом `:4343` в URL и `"publicPort": 4343`;
+- применение (п. 7) и проверка.
+
+### Откат смены домена
+
+Вернуть три файла из бэкапов и повторить п. 7. npm-sync пересоздаст хосты `*.OLD` и удалит `*.NEW`. Сертификат `OLD` при этом подхватится существующий, если его не удаляли. Пользователям придётся войти заново.
 
 ## Откат
 

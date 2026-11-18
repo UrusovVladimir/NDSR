@@ -10,11 +10,11 @@ NPM — единственная дверь на стенд снаружи. Он
 |---|---|---|
 | Контейнер `ndsr-npm` | `ndsr-deploy/edge/compose.yml` | сам NPM (nginx + админка + certbot) |
 | Контейнер `ndsr-npm-init` | там же | перед стартом NPM копирует наши файлы nginx из репозитория в `state/npm/data/nginx/custom/` и завершается |
-| `npm/custom/http_top.conf` | репозиторий | общие настройки уровня `http {}`: лимиты запросов, правила WebSocket, удаление cookie Authentik |
+| `npm/custom/http_top.conf` | репозиторий | общие настройки уровня `http {}`: лимиты запросов, правила WebSocket, удаление cookie Authentik, подмена `Origin`/`Referer` для устройств |
 | `npm/custom/ndsr/auth_server.conf` | репозиторий | часть forward auth уровня `server {}`: служебный путь `/outpost.goauthentik.io` и редирект на вход |
 | `npm/custom/ndsr/auth_location.conf` | репозиторий | часть forward auth внутри `location {}`: «пускать, только если вошёл», адрес клиента, WebSocket, без cookie Authentik |
 | `npm/custom/ndsr/auth_identity.conf` | репозиторий | только портал: кто вошёл (`X-authentik-username/groups/name/email/uid`) |
-| `npm/custom/ndsr/device_location.conf` | репозиторий | только устройства: cookie устройства — лишь на его адрес (`proxy_cookie_domain`) |
+| `npm/custom/ndsr/device_location.conf` | репозиторий | только устройства: cookie устройства — лишь на его адрес (`proxy_cookie_domain`); редиректы прошивки `http://<имя>/…` → `https://<имя>:<порт>/…`; `Origin`/`Referer` в виде `http://<имя>`, которого ждёт прошивка |
 | `npm/custom/ndsr/authentik_host.conf` | репозиторий | хост самого Authentik (`auth.<домен>`) |
 | `scripts/npm-sync.mjs` | репозиторий | создаёт и обновляет хосты NPM и сертификат |
 | `state/npm/` | только на хосте | база NPM, сертификаты, логи. Не в git |
@@ -126,11 +126,11 @@ node scripts/npm-sync.mjs --config stands/196/npm-sync.json --env-file .env     
 
 4. Запустить `npm-sync.mjs`. Первый выпуск идёт 2–3 минуты.
 
-Скрипт передаёт NPM эти значения в формате плагина (`dns_selectel_api_v2_*`). Значения с переводом строки он отклоняет: иначе в файл настроек certbot попала бы лишняя строка.
+Скрипт передаёт NPM эти значения в формате плагина (`dns_selectel_api_v2_*`). Значения с переводом строки он отклоняет: иначе в файл настроек certbot попала бы лишняя строка. Каждое значение скрипт берёт в кавычки. Certbot читает этот файл через configobj, и без кавычек `#` в пароле начинает комментарий: пароль обрезается, и Selectel отвечает 401. Пароль с `#`, `'`, `"` и `,` поэтому подходит как есть. В `.env` его тоже пишут без кавычек.
 
 Другой DNS-провайдер: `certificate.dnsProvider` в `npm-sync.json`. Для `beget` нужны `BEGET_API_LOGIN` и `BEGET_API_PASSWORD`. Для любого другого плагина NPM готовый текст credentials кладётся в `NPM_DNS_CREDENTIALS`.
 
-Если выпуск не прошёл, смотрите `state/npm/data/logs/letsencrypt.log` и `docker logs ndsr-npm`. Частые причины: у сервисного пользователя нет роли на DNS или указан не тот проект, зона не на DNS-хостинге v2, слишком маленький `propagationSeconds`.
+Если выпуск не прошёл, смотрите `state/npm/data/logs/letsencrypt.log` и `docker logs ndsr-npm`. Частые причины: в логе `POST /identity/v3/auth/tokens … 401` (неверные учётные данные; плагин при этом падает с `TypeError: sequence item 1: expected str instance, dict found` вместо понятного текста), у сервисного пользователя нет роли на DNS или указан не тот проект, зона не на DNS-хостинге v2, слишком маленький `propagationSeconds`.
 
 ## Админка NPM
 
@@ -171,3 +171,6 @@ docker exec ndsr-npm nginx -t
 | Бесконечный редирект на вход | cookie не ставится: домен браузера не совпадает с `NDSR_BASE_DOMAIN`, время на хосте сбито |
 | `429 Too Many Requests` | сработал лимит из `http_top.conf`: 10 запросов/с (всплеск 40) на API входа Authentik `/api/v3/flows/executor/`, 50/с (всплеск 200) на остальное; статика Authentik `/static/` без лимита (админка грузит сотни файлов) |
 | После правки сниппета ничего не поменялось | не перезапущен `npm-init` или не сделан `nginx -s reload` |
+| Устройство уводит на `http://<имя>/netfriend` (без `:4343`), в браузере `ERR_SSL_UNRECOGNIZED_NAME_ALERT` | прошивка отвечает абсолютным редиректом на тот `Host`, что видит, по http. Его исправляет `proxy_redirect` в `device_location.conf` — проверьте, что сниппет разложен (`npm-init`) и подключён в хосте устройства |
+| Вход на роутер не проходит, в логе хоста `POST /auth 403` | CSRF-проверка прошивки: ждёт `Origin: http://<имя>`. Причину видно в заголовке ответа устройства: `X-Detail: 0x18d1, invalid origin`. Подмену делают map `$ndsr_dev_origin`/`$ndsr_dev_referer` в `http_top.conf` и `device_location.conf`. Проверка с хоста: `docker exec ndsr-npm curl -s -D - -o /dev/null -H "Host: <имя>" -H "Origin: http://<имя>" -H "Content-Type: application/json" -d '{}' http://<контейнер>:<порт>/auth` — не должно быть `invalid origin` |
+| В консоли браузера CORS-ошибки про `manifest.json` устройства | безвредно: браузер грузит manifest без cookie, и Authentik уводит его на вход. На работу не влияет |

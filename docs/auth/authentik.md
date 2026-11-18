@@ -3,7 +3,7 @@
 Authentik хранит учётные записи и проверяет вход. Портал паролей не видит и не хранит: он получает от NPM только имя вошедшего пользователя.
 
 Версия: `ghcr.io/goauthentik/server:2026.8.5` (`AUTHENTIK_TAG`) + PostgreSQL 16. Redis с версии 2025.10 не нужен.
-Адрес: `https://auth.ndsr-stand.ru`. Админка: `https://auth.ndsr-stand.ru/if/admin/`.
+Адрес: `https://auth.ndsr-stand.ru:4343`. Админка: `https://auth.ndsr-stand.ru:4343/if/admin/`.
 
 ## Контейнеры
 
@@ -101,7 +101,7 @@ t.save()"
 
 1. [Google Cloud Console](https://console.cloud.google.com/) → проект → **APIs & Services → OAuth consent screen**. Тип: Internal, если у компании Google Workspace, иначе External. Название, почта поддержки.
 2. **Credentials → Create credentials → OAuth client ID → Web application**.
-   - Authorized redirect URIs: `https://auth.ndsr-stand.ru/source/oauth/callback/google/`
+   - Authorized redirect URIs: `https://auth.ndsr-stand.ru:4343/source/oauth/callback/google/`
 3. Client ID и Client secret → в `.env` (`NDSR_GOOGLE_CLIENT_ID`, `NDSR_GOOGLE_CLIENT_SECRET`) → `docker compose … up -d`.
 
 Требования Google: HTTPS и домен с публичной зоной. Поэтому в dev (`*.localhost`) Google не проверить, только на стенде. Google не ходит на сервер сам, он лишь перенаправляет браузер, поэтому внутреннего адреса достаточно.
@@ -111,7 +111,7 @@ t.save()"
 ## Yandex
 
 1. [oauth.yandex.ru/client/new](https://oauth.yandex.ru/client/new) → «Веб-сервисы».
-   - Redirect URI: `https://auth.ndsr-stand.ru/source/oauth/callback/yandex/`
+   - Redirect URI: `https://auth.ndsr-stand.ru:4343/source/oauth/callback/yandex/`
    - Доступы: «Доступ к адресу электронной почты» и «Доступ к логину, имени и фамилии, полу».
 2. ClientID и Client secret → `NDSR_YANDEX_CLIENT_ID`, `NDSR_YANDEX_CLIENT_SECRET` → `docker compose … up -d`.
 

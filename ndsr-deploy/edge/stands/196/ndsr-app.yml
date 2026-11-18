@@ -4,8 +4,8 @@
 # Запуск: docker compose -p ndsr_project -f ~/ndsr-app.yml --env-file ~/VARS-APP.env up -d
 #
 # С авторизацией (docs/auth/deploy-196.md): наружу портал смотрит только через
-# NPM (~/ndsr-edge). У фронта больше нет «ports: 80:80» — порт 80 занимает NPM,
-# а прямой доступ к фронту/бэкенду мимо входа невозможен.
+# NPM (~/ndsr-edge, https://ndsr-stand.ru:4343). У фронта больше нет «ports: 80:80»:
+# прямой доступ к фронту/бэкенду мимо входа невозможен.
 services:
   frontend:
     image: ndsr-frontend:2026-10
