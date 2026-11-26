@@ -10,6 +10,7 @@ import { reconcileVms } from './services/vmService.js';
 import { reconcileLanWan } from './services/lanWanService.js';
 import { reconcileRouterIps } from './services/routerIpService.js';
 import { reconcileMwsForwards, autoCheckOfflineExtenders } from './services/mwsForwardService.js';
+import { startNpmRoutes } from './services/npmRouteService.js';
 import { startBrowserRdp } from './services/browserRdp.js';
 
 let started = false;
@@ -45,6 +46,8 @@ export function startBackgroundTasks() {
   // Пробросы подключённых экстендеров — после `nft -f` с flush ruleset
   // и пересоздания контейнера роутера (services/mwsForwardService.js)
   setTimeout(() => reconcileMwsForwards(), 30 * 1000);
+  // Веб подключённых устройств через NPM — в контейнер роутера (npmRouteService)
+  startNpmRoutes();
   setInterval(() => reconcileMwsForwards(), 2 * 60 * 1000);
   // Подключённый экстендер не отвечает > 1 мин — та же проверка, что по кнопке
   setInterval(() => autoCheckOfflineExtenders(), 30 * 1000);

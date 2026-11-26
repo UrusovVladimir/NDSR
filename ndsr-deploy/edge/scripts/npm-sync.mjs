@@ -139,12 +139,16 @@ const authServer = () =>
 
 // kind: 'portal' — порталу передаём, кто вошёл (auth_identity.conf);
 //       'device' — устройству нет, и его cookie только на свой адрес
-const protectedLocation = (loc, upstream, extra = '', kind = 'portal') =>
+// routed: веб устройства — пока оно подключено к роутеру, upstream берётся
+// из $ndsr_dev_route (map в http_top.conf, маршруты пишет бэкенд). В if только
+// set, proxy_pass — переменной без URI: так if внутри location безопасен.
+const protectedLocation = (loc, upstream, extra = '', kind = 'portal', routed = false) =>
     `location ${loc} {\n` +
     `    include ${SNIPPETS}/auth_location.conf;\n` +
     `    include ${SNIPPETS}/${kind === 'device' ? 'device_location' : 'auth_identity'}.conf;\n` +
     (extra ? extra.split('\n').filter(Boolean).map(l => `    ${l}\n`).join('') : '') +
     `    set $ndsr_up "${upstream}";\n` +
+    (routed ? `    if ($ndsr_dev_route) { set $ndsr_up $ndsr_dev_route; }\n` : '') +
     `    proxy_pass $ndsr_up;\n` +
     `}\n`;
 
@@ -184,7 +188,7 @@ function desiredHosts(devices) {
                 forward: { scheme: 'http', ...d.webUp },
                 blockExploits: false, // не мешаем тестировать веб роутера
                 advanced: `${MARK} web ${d.id} ${d.hwId}\n${authServer()}\n` +
-                    protectedLocation('/', `http://${d.webUp.host}:${d.webUp.port}`, '', 'device'),
+                    protectedLocation('/', `http://${d.webUp.host}:${d.webUp.port}`, '', 'device', true),
             });
         }
         if (d.vncUp) {

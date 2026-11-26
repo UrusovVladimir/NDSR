@@ -74,6 +74,17 @@ location / {
 
 Имя контейнера: `devices.overrides.<id>.container` → поле `container` в devices.json → `hwId`. На 196 у NC-4210 и NC-1121 контейнеры называются `KN-4210` и `KN-1121`, это задано в `stands/196/npm-sync.json`. Скрипт предупреждает, если контейнер не найден.
 
+### Подключённое к роутеру устройство
+
+Точка доступа, relay или роутер в режиме extender, подключённые к роутеру, живут в его LAN: их собственный контейнер до них больше не достаёт. Достаёт контейнер роутера — при подключении в нём ставится DNAT «порт = id устройства → `<IP устройства>:80`».
+
+- В `http_top.conf` — `map $host $ndsr_dev_route` из файлов `/data/nginx/custom/ndsr-routes/*.map` (каталог `npm-init` не трогает).
+- В хосте веба устройства (`npm-sync.mjs`) после `set $ndsr_up "<свой контейнер>"` — `if ($ndsr_dev_route) { set $ndsr_up $ndsr_dev_route; }`. В `if` только `set`, `proxy_pass` — переменная без URI, поэтому `if` безопасен; forward auth действует как обычно (проверено на dev: без входа `302` на Authentik, со входом — новый upstream).
+- Файл маршрутов пишет бэкенд (`api/src/services/npmRouteService.js`): связка в `mws_links.json` + `extender_connect` к тому же роутеру → `kmb-420.ndsr-stand.ru "http://NC-1013:420";`. Запись — `docker exec ndsr-npm` (по SSH на docker-хост), затем `nginx -t` и `nginx -s reload`; не прошло — возвращается прежний файл. Срабатывает при изменении связок и режимов, при старте бэкенда и раз в минуту. Адрес для инженера не меняется.
+- Включение в env бэкенда: `NPM_DEVICE_ROUTES=1` (нужен и `AUTH_DEVICE_WEB_URL` — из него берётся имя), `NPM_CONTAINER` (по умолчанию `ndsr-npm`), на dev — `NPM_ROUTES_EXEC=local`.
+- Проверка: `docker exec ndsr-npm cat /data/nginx/custom/ndsr-routes/devices.map`, в логе бэкенда `🔀 NPM device routes: …`.
+- noVNC (`vnc-<slug>`) не перенаправляется: это браузер в контейнере самого устройства.
+
 ## Скрипт `npm-sync.mjs`
 
 ```bash

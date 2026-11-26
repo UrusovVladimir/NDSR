@@ -19,6 +19,17 @@ export class PersistentMap extends Map {
         } catch (e) {
             console.error(`💾 PersistentMap save failed (${this.__path}): ${e.message}`);
         }
+        this.__notify();
+    }
+
+    // Подписка на изменения (set/delete/clear); сбой подписчика не мешает записи
+    onChange(fn) {
+        (this.__listeners ||= new Set()).add(fn);
+    }
+    __notify() {
+        for (const fn of this.__listeners || []) {
+            try { fn(); } catch (e) { console.error(`💾 PersistentMap listener (${this.__path}): ${e.message}`); }
+        }
     }
     reload() {
         // super.clear(): this.clear() сохранил бы {} на диск ДО чтения файла
