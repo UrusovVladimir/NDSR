@@ -88,7 +88,7 @@
                   <i class="pi pi-globe"></i>
                   {{ device.ip?.split('/')[0] || device.managementIp || 'N/A' }}
                 </span>
-                <span class="device-type">{{ device.type === 'AP' ? 'Access Point' : 'Router' }}</span>
+                <span class="device-type">{{ device.type === 'AP' ? 'Access Point' : isRelay(device) ? 'Relay' : 'Router' }}</span>
               </div>
               <div v-if="device.tftpInterfaceName" class="device-tftp-interface">
                 <i class="pi pi-network"></i>
@@ -154,7 +154,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { isRival } from '@/utils/deviceFlags'
+import { isRival, isRelay } from '@/utils/deviceFlags'
 import { useToast } from 'primevue/usetoast'
 import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
@@ -191,11 +191,12 @@ const isLoadingInterfaceIp = ref(false)
 const availableDevices = computed(() => {
   if (!deviceStore.devices || !deviceStore.currentUserId) return []
   
-  // TFTP-прошивка конкурентам недоступна
-  return deviceStore.devices.filter(device => 
-    device.booking?.isBooked && 
+  // TFTP-прошивка конкурентам недоступна. Offline — тоже можно: роутер в
+  // U-Boot / с битой прошивкой веб не отвечает, а прошивать его как раз нужно
+  // (applyToDevice включает питание или перезагружает и открывает консоль)
+  return deviceStore.devices.filter(device =>
+    device.booking?.isBooked &&
     device.booking?.bookedBy === deviceStore.currentUserId &&
-    device.statusCode === 200 &&
     !isRival(device)
   )
 })

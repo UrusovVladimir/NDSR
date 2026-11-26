@@ -8,6 +8,7 @@ import { socket } from '@/socket'
 export const useAdminStore = defineStore('admin', () => {
   const isAdmin = ref(false)
   const showBulkPower = ref(false)
+  const showContainers = ref(false) // AdminContainersDialog
 
   // Текущая/последняя массовая операция
   const job = ref(null) // { jobId, action, total, running, items: { [deviceId]: { state, message } } }
@@ -45,5 +46,5 @@ export const useAdminStore = defineStore('admin', () => {
     })
   })
 
-  return { isAdmin, showBulkPower, job, running, init, checkAdmin, runBulk }
+  return { isAdmin, showBulkPower, showContainers, job, running, init, checkAdmin, runBulk }
 })

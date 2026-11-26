@@ -4,9 +4,18 @@
       Not available
     </span>
     <div v-else class="flex align-items-center gap-2">
+      <!-- Relay: своего WAN нет (uplink — LTE); куда подключён — к какому роутеру -->
+      <Tag
+        v-if="relay"
+        :value="relayDisplay"
+        icon="bi bi-reception-4"
+        :severity="relayConsumer ? 'success' : 'secondary'"
+        class="wan-tag"
+        v-tooltip.bottom="relayTooltip"
+      />
       <!-- Обычный WAN -->
       <Tag 
-        v-if="!isDualWan"
+        v-else-if="!isDualWan"
         :value="displayWanType" 
         :severity="getWanSeverity(displayWanType)"
         class="wan-tag"
@@ -27,7 +36,7 @@
       </div>
       
       <Button 
-        v-if="!readonly"
+        v-if="!readonly && !relay"
         icon="pi pi-cog" 
         class="p-button-sm p-button-outlined p-button-info p-button-rounded wan-btn"
         v-tooltip.bottom="'Change WAN Type'"
@@ -43,6 +52,8 @@ import { computed } from 'vue'
 import { useDeviceStore } from '@/stores/useDeviceStore'
 import Tag from 'primevue/tag'
 import Button from 'primevue/button'
+import { isRelay, RELAY_HINT } from '@/utils/deviceFlags'
+import { useLanWanStore } from '@/stores/useLanWanStore'
 
 // 🔧 Anti-spam: компонент больше НЕ эмитит device:getCurrentWan при каждом
 // ререндере таблицы (раньше — до 6 запросов на устройство). Источник правды —
@@ -59,6 +70,20 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['open-modal'])
+const lanWanStore = useLanWanStore()
+
+// Relay: uplink — LTE; подключён — WAN 1 какого роутера
+const relay = computed(() => isRelay(props.device))
+const relayConsumer = computed(() => {
+  const link = relay.value ? lanWanStore.consumersOf(props.device.id)[0] : null
+  if (!link) return null
+  return deviceStore.devices.find(d => String(d.id) === link.consumerId)?.hwId || link.consumerId
+})
+// В бейдже коротко (колонка узкая), полностью — в тултипе
+const relayDisplay = computed(() => relayConsumer.value ? `LTE → ${relayConsumer.value}` : 'LTE relay')
+const relayTooltip = computed(() => relayConsumer.value
+  ? `LTE uplink of this relay is WAN 1 of ${relayConsumer.value}. ${RELAY_HINT}`
+  : RELAY_HINT)
 
 // Единый источник данных: кэш стора, fallback на конфиг устройства
 const wanData = computed(() => {
@@ -94,6 +119,7 @@ const displayWanType = computed(() => {
   // WAN из LAN другого роутера (lanWanService)
   if (typeof data === 'object' && data.type === 'router_lan') {
     const up = deviceStore.devices.find(d => String(d.id) === String(data.upstreamId))
+    if (data.relay || isRelay(up)) return `LTE ← ${up?.hwId || data.upstreamId}`
     return `LAN ← ${up?.hwId || data.upstreamId}`
   }
   // Dual WAN не должен отображаться как обычный
@@ -123,7 +149,7 @@ const wan2Display = computed(() => {
 // ✅ СЕВЕРИТИ ДЛЯ ТЕГА
 const getWanSeverity = (type) => {
   if (!type || type === 'Not configured') return 'secondary'
-  if (String(type).startsWith('LAN ← ')) return 'success'
+  if (String(type).startsWith('LAN ← ') || String(type).startsWith('LTE ← ')) return 'success'
   return 'info'
 }
 
@@ -143,9 +169,15 @@ const openModal = () => {
 
 .wan-tag {
   max-width: 120px;
-  text-overflow: ellipsis;
+  overflow: hidden;
   white-space: nowrap;
   font-size: 0.75rem;
+}
+
+/* Многоточие — на тексте внутри тега (сам Tag — inline-flex) */
+.wan-tag :deep(.p-tag-value) {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ✅ СТИЛИ ДЛЯ DUAL WAN */

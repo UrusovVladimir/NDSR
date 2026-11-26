@@ -50,6 +50,8 @@ const term = new Terminal({
   cursorBlink: true,
   scrollback: 20000,
   fontSize: 14,
+  // При lineHeight 1 «_» в Consolas/DejaVu рисуется ниже ячейки и обрезается
+  lineHeight: 1.2,
   fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace',
   theme: { background: '#1e1e1e' }
 })

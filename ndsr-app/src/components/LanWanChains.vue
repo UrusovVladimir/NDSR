@@ -3,7 +3,7 @@
   <div v-if="myChains.length" class="lw-chains">
     <div class="lw-header">
       <i class="pi pi-sitemap"></i>
-      <span>WAN chains (router LAN as WAN)</span>
+      <span>WAN chains (router LAN / relay as WAN)</span>
     </div>
     <div v-for="chain in myChains" :key="chain.id" class="lw-chain">
       <LanWanChainNode :node="chain" />
@@ -12,7 +12,7 @@
         icon="pi pi-times-circle"
         class="p-button-sm p-button-outlined p-button-danger lw-dismantle"
         :loading="busy.has(chain.id)"
-        v-tooltip.bottom="'WAN ports of all routers of this chain → off, changed LAN subnets restored'"
+        v-tooltip.bottom="'WAN ports of all routers of this chain → off, changed LAN subnets restored, relay containers started'"
         @click="dismantle(chain)"
       />
     </div>

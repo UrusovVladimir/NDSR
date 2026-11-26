@@ -17,6 +17,14 @@
 // возвращаются (если роутер не сбрасывают), проброс контейнера — тоже.
 // Вызывается до снятия брони (вручную, массово, по истечении), до заводского
 // сброса, при смене WAN потребителя; reconcile — страховка (бронь пропала).
+//
+// Relay (type 'relay', LTE-модем — мост LTE ↔ LAN) — только вышестоящий:
+// его vlanLocal на WAN 1 роутера, WAN 2 выключен. Подсети не сверяются (у
+// моста нет своей LAN), LAN роутера не меняется. Relay — бронь того же
+// пользователя, один потребитель. CFK-контейнер relay сидит в том же VLAN
+// (docker-net-dhcp) и мог бы занять адрес LTE раньше роутера — на время
+// связи он останавливается, при разборке запускается (без аренды — с
+// временным DHCP, services/containerAdmin.js).
 import { getDeviceById } from '../devices.js';
 import { lanWanLinks } from '../state/lanWanLinks.js';
 import { currentModes } from '../state/modes.js';
@@ -28,7 +36,8 @@ import { assertRciOk } from '../actions/mwsRci.js';
 import { getPasswordCandidates, tryWithPasswords } from './passwordService.js';
 import { applyWanChange } from './wanService.js';
 import { initializeDockerManager } from './docker.js';
-import { containerNameOf, isRival } from '../utils/deviceFlags.js';
+import { containerNameOf, isRival, isRelay } from '../utils/deviceFlags.js';
+import { containerAction } from './containerAdmin.js';
 import { getRouterLanIp, setRouterLanIp } from './routerIpService.js';
 
 const WAN_OFF = '4094';
@@ -59,7 +68,7 @@ function shiftLan(lan, thirdOctet) {
 
 // ---------- граф схемы ----------
 export const getLanWanLink = (id) => lanWanLinks.get(String(id)) || null;
-const consumersOf = (id) => [...lanWanLinks.entries()]
+export const consumersOf = (id) => [...lanWanLinks.entries()]
   .filter(([, l]) => String(l.upstreamId) === String(id)).map(([c]) => c);
 
 // Вверх по цепочке: [id, upstream(id), ...] (с защитой от кольца)
@@ -98,6 +107,7 @@ export function buildLanWanPayload() {
     owner: l.owner,
     lanSubnet: l.lan?.applied ? subnetOf(l.lan.applied.ip, l.lan.applied.mask) : (l.lanSubnet || null),
     lanChanged: !!l.lan,
+    relay: !!l.relay,
     createdAt: l.createdAt
   }));
 }
@@ -204,19 +214,30 @@ function validate(owner, consumerId, upstreamId) {
   const upstream = getDeviceById(upstreamId);
   if (!consumer || !upstream) throw new Error('Device not found');
   if (String(consumerId) === String(upstreamId)) throw new Error('A router cannot be its own WAN');
+  if (consumer.type !== 'router') throw new Error(`${consumer.hwId}: only routers can take a router LAN or relay as WAN`);
+  const relay = isRelay(upstream);
+  if (!relay && upstream.type !== 'router') throw new Error(`${upstream.hwId}: only routers and relays can be linked`);
   for (const d of [consumer, upstream]) {
-    if (d.type !== 'router') throw new Error(`${d.hwId}: only routers can be linked`);
     if (isRival(d)) throw new Error(`${d.hwId}: not available for rival devices`);
     if (deviceBookings.get(String(d.id))?.bookedBy !== owner) throw new Error(`${d.hwId}: book it first`);
     const mode = currentModes.get(String(d.id))?.mode;
+    if (isRelay(d)) {
+      // relay подключён к роутеру как точка (MWS Connection) — не WAN
+      if (mode === 'extender_connect') throw new Error(`${d.hwId} is connected to a router as an access point — disconnect it first (MWS Connection → Disconnect)`);
+      continue;
+    }
     if (mode === 'extender' || mode === 'extender_connect') throw new Error(`${d.hwId} is in extender mode`);
   }
   if (!upstream.vlanLocal) throw new Error(`${upstream.hwId}: vlanLocal (LAN VLAN) is not set in devices.json`);
   if (!consumer.switchPortWan) throw new Error(`${consumer.hwId}: no WAN port (switchPortWan) in devices.json`);
-  if (upstreamChain(upstreamId).includes(String(consumerId))) {
+  if (relay) {
+    // LTE-мост отдаёт один адрес — один роутер на relay
+    const other = consumersOf(upstream.id).find(c => c !== String(consumer.id));
+    if (other) throw new Error(`${upstream.hwId} is already the WAN of ${getDeviceById(other)?.hwId || other}`);
+  } else if (upstreamChain(upstreamId).includes(String(consumerId))) {
     throw new Error(`${consumer.hwId} is upstream of ${upstream.hwId} — that would make a loop`);
   }
-  return { consumer, upstream };
+  return { consumer, upstream, relay };
 }
 
 // Свободный третий октет /24, начиная со следующего после занятых
@@ -229,7 +250,18 @@ function suggestLan(consumerLan, upstreamLan) {
 
 // Предпросмотр для окна: подсети и предложение
 export async function planLanWan(owner, consumerId, upstreamId) {
-  const { consumer, upstream } = validate(owner, consumerId, upstreamId);
+  const { consumer, upstream, relay } = validate(owner, consumerId, upstreamId);
+  if (relay) {
+    return {
+      relay: true,
+      consumer: { id: String(consumer.id), hwId: consumer.hwId, lan: null },
+      upstream: { id: String(upstream.id), hwId: upstream.hwId, lan: null, vlan: String(upstream.vlanLocal) },
+      conflict: false,
+      suggestion: null,
+      extenders: [],
+      existingUpstreamId: getLanWanLink(consumer.id)?.upstreamId || null
+    };
+  }
   const [lanC, lanU] = await Promise.all([readLan(consumer.id, owner), readLan(upstream.id, owner)]);
   const conflict = sameSubnet(lanC, lanU);
   const extenders = [...currentModes.entries()]
@@ -246,11 +278,12 @@ export async function planLanWan(owner, consumerId, upstreamId) {
 
 // lan: { mode: 'keep' | 'auto' | 'manual', ip? } (manual — /24, хосты пула те же)
 export async function applyLanWan(io, owner, consumerId, upstreamId, lan = { mode: 'auto' }) {
-  const { consumer, upstream } = validate(owner, consumerId, upstreamId);
+  const { consumer, upstream, relay } = validate(owner, consumerId, upstreamId);
   const id = String(consumer.id);
 
   // Перепривязка к другому роутеру — сначала снять прежнюю связь
   if (getLanWanLink(id)) await teardownLink(io, id, { reason: 'relinked' });
+  if (relay) return applyRelayWan(io, owner, consumer, upstream);
 
   const [lanC, lanU] = await Promise.all([readLan(id, owner), readLan(upstream.id, owner)]);
   let target = null;
@@ -317,7 +350,51 @@ export async function applyLanWan(io, owner, consumerId, upstreamId, lan = { mod
   return { link: buildLanWanPayload().find(l => l.consumerId === id) };
 }
 
-// Одна связь: WAN потребителя выкл., подсеть назад (если роутер не сбрасывают)
+// ---------- relay ----------
+// Контейнер relay: stop на время связи, start после. Start — сразу с
+// временным DHCP: мост LTE ↔ LAN аренду не выдаёт, docker-net-dhcp без неё
+// контейнер не запускает (196, 2026-11-25). Безопасно: WAN роутера к этому
+// моменту уже 4094 — в VLAN relay только сам relay и его контейнер.
+async function stopRelayContainer(relay) {
+  const res = await containerAction({ deviceId: relay.id, action: 'stop', by: 'relay-wan' });
+  if (!res.success) throw new Error(`container of ${relay.hwId}: ${res.error}`);
+}
+
+async function startRelayContainer(relay) {
+  const res = await containerAction({ deviceId: relay.id, action: 'start', tempDhcp: true, by: 'relay-wan' });
+  if (!res.success) throw new Error(`container of ${relay.hwId}: ${res.error}`);
+  console.log(`🔀 ${relay.hwId}: container started (temporary DHCP)`);
+}
+
+async function applyRelayWan(io, owner, consumer, relay) {
+  const id = String(consumer.id);
+  const vlan = String(relay.vlanLocal);
+  await stopRelayContainer(relay);
+  try {
+    const res = await applyWanChange(io, id, vlan, { stateType: { type: 'router_lan', upstreamId: String(relay.id), vlan, relay: true } });
+    if (res.status !== 'ok') throw new Error(res.message || 'WAN switch partially configured');
+  } catch (err) {
+    console.error(`❌ Relay→WAN ${consumer.hwId} ← ${relay.hwId}: switch failed: ${err.message} — rolling back`);
+    try { await applyWanChange(io, id, WAN_OFF); } catch (e) { console.error(`❌ WAN off failed: ${e.message}`); }
+    try { await startRelayContainer(relay); } catch (e) { console.error(`❌ ${e.message}`); }
+    throw new Error(`WAN switch configuration failed: ${err.message}`);
+  }
+  lanWanLinks.set(id, {
+    upstreamId: String(relay.id),
+    vlan,
+    owner,
+    relay: true,
+    lan: null,
+    lanSubnet: null,
+    createdAt: Date.now()
+  });
+  console.log(`🔗 Relay→WAN: ${consumer.hwId} WAN 1 = ${relay.hwId} (VLAN ${vlan}), container of ${relay.hwId} stopped`);
+  broadcast(io);
+  return { link: buildLanWanPayload().find(l => l.consumerId === id) };
+}
+
+// Одна связь: WAN потребителя выкл., подсеть назад (если роутер не сбрасывают);
+// relay — его контейнер снова запускается
 export async function teardownLink(io, consumerId, { reason = 'manual', restoreLan = true } = {}) {
   const id = String(consumerId);
   const link = getLanWanLink(id);
@@ -330,6 +407,15 @@ export async function teardownLink(io, consumerId, { reason = 'manual', restoreL
     await applyWanChange(io, id, WAN_OFF);
   } catch (err) {
     errors.push(`WAN off: ${err.message}`);
+  }
+
+  const upstream = getDeviceById(link.upstreamId);
+  if (link.relay || isRelay(upstream)) {
+    try {
+      if (upstream) await startRelayContainer(upstream);
+    } catch (err) {
+      errors.push(`relay container: ${err.message}`);
+    }
   }
 
   if (link.lan && device) {

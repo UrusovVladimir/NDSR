@@ -8,7 +8,7 @@ import { clearDevicePassword } from './bookingService.js';
 import { clearFirmwareCache } from './statusService.js';
 import { getActiveLink, releaseLinkInfrastructure } from './linkService.js';
 import { getMwsLink } from '../state/mwsLinks.js';
-import { isRival } from '../utils/deviceFlags.js';
+import { isRival, isRelay, isApSwitchOn } from '../utils/deviceFlags.js';
 import { dismantleChainOf } from './lanWanService.js';
 import { getRouterLanIp, setRouterLanIp } from './routerIpService.js';
 
@@ -71,8 +71,16 @@ async function factoryResetDevice(io, deviceId, { revertRouterId = null } = {}) 
     });
   }
 
+  // Отображение «Connected to …» берётся из режима (device:modeUpdated), а
+  // device:mwsStatusUpdated фронт не слушает — сообщаем режим сразу после
+  // отката свича/NAT, не дожидаясь конца сброса
+  emitModeReset(io, deviceId);
+
   let wanError = null;
-  try {
+  // У relay WAN-портов на свиче нет (uplink — LTE): выключать нечего
+  if (isRelay(getDeviceById(deviceId))) {
+    console.log(`🔌 ${deviceId} is a relay — no switch WAN to turn off`);
+  } else try {
     await turnOffWan(io, deviceId);
     console.log(`🔌 WAN turned off for ${deviceId} before reset`);
   } catch (err) {
@@ -98,11 +106,25 @@ async function factoryResetDevice(io, deviceId, { revertRouterId = null } = {}) 
   // иначе портал будет считать устройство подключённым к роутеру-экстендеру
   currentModes.delete(deviceId);
   console.log(`🧹 currentModes cleared for ${deviceId} after factory reset`);
+  emitModeReset(io, deviceId);
 
   // После сброса может откатиться и прошивка — кэш версии невалиден
   clearFirmwareCache(deviceId);
 
   return { wanError };
+}
+
+// Режим после заводского сброса: AP с переключателем — extender (его задаёт
+// переключатель), остальные — router; связи с роутером нет
+function emitModeReset(io, deviceId) {
+  const device = getDeviceById(deviceId);
+  io?.emit('device:modeUpdated', {
+    deviceId,
+    mode: isApSwitchOn(device) ? 'extender' : 'router',
+    routerId: null,
+    timestamp: Date.now(),
+    source: 'factory_reset'
+  });
 }
 
 export { factoryResetDevice };

@@ -23,6 +23,9 @@ docker build --network host -t ndsr-device:<тег> .
       - NET_RAW
     volumes:
       - /home/<пользователь>/ndsr-secrets/device_authorized_keys:/etc/ndsr/ssh/authorized_keys:ro
+      # каталог загрузок портала (UPLOAD_DIR бэкенда) → atftpd; без него
+      # загрузчик пишет TFTP error: 'File not found'
+      - /home/<пользователь>/TFTP/firmware:/tftp:ro
     logging:
       driver: json-file
       options:
@@ -31,6 +34,8 @@ docker build --network host -t ndsr-device:<тег> .
 ```
 
 `privileged: true` и `SYS_ADMIN` не нужны (с ними контейнер — фактически root на хосте).
+
+Правка compose применяется пересозданием: `docker compose -p <проект> -f ~/ndsr.yml --env-file ~/VARS.env up -d <сервис>` (или админ портала → Device Containers → Recreate). Пересоздавать, **когда роутер раздаёт DHCP**: плагин docker-net-dhcp без аренды не создаёт контейнер (`failed to get initial IP address via DHCP`). Роутер в U-Boot — Recreate/Start с «Temporary DHCP» (`ndsr-deploy/dhcp-helper`).
 
 ## Ключ SSH в контейнеры
 

@@ -1,9 +1,9 @@
 <template>
   <!-- WAN = LAN другого роутера (окно WAN Settings, вариант «Router LAN») -->
   <div class="lanwan-panel">
-    <h5 class="section-title">WAN from another router's LAN</h5>
+    <h5 class="section-title">WAN from another router's LAN or a relay</h5>
 
-    <label class="block text-sm font-semibold mb-1" for="lanwan-upstream">Router whose LAN becomes the WAN of {{ device?.hwId }}</label>
+    <label class="block text-sm font-semibold mb-1" for="lanwan-upstream">Router or relay whose LAN becomes the WAN of {{ device?.hwId }}</label>
     <Dropdown
       inputId="lanwan-upstream"
       v-model="upstreamId"
@@ -11,20 +11,44 @@
       optionLabel="label"
       optionValue="id"
       optionDisabled="disabled"
-      placeholder="Select one of your booked routers"
+      placeholder="Select one of your booked routers or relays"
       class="w-full mb-2"
       :disabled="busy"
     />
     <small v-if="!upstreamOptions.length" class="text-color-secondary block mb-2">
-      Book another router first — only your booked routers in router mode can be used.
+      Book another router or a relay first — only your booked routers in router mode and relays can be used.
     </small>
 
-    <div v-if="checking" class="flex align-items-center gap-2 my-2 text-color-secondary">
+    <!-- Relay (LTE-мост): только коммутация, подсети не сверяются -->
+    <template v-if="plan?.relay">
+      <div class="lanwan-scheme my-2">
+        <div class="lanwan-node">
+          <b><i class="bi bi-reception-4 mr-1"></i>{{ plan.upstream.hwId }}</b>
+          <small>LTE ↔ LAN relay · VLAN {{ plan.upstream.vlan }}</small>
+        </div>
+        <i class="pi pi-arrow-right"></i>
+        <div class="lanwan-node">
+          <b>{{ plan.consumer.hwId }}</b>
+          <small>WAN 1 ← LTE via {{ plan.upstream.hwId }}</small>
+          <small>LAN unchanged</small>
+        </div>
+      </div>
+      <Message severity="info" :closable="false" class="my-2">
+        The container of {{ plan.upstream.hwId }} is stopped while it is connected: its web interface and VNC
+        are not available through the portal until the link is removed.
+      </Message>
+      <small class="text-color-secondary block">
+        Switch: WAN primary port (WAN 1) of {{ plan.consumer.hwId }} → untagged VLAN {{ plan.upstream.vlan }}, second WAN port off.
+        The link is removed automatically when the router or the relay is released, its booking ends or it is factory reset.
+      </small>
+    </template>
+
+    <div v-else-if="checking" class="flex align-items-center gap-2 my-2 text-color-secondary">
       <i class="pi pi-spin pi-spinner"></i> Checking LAN subnets of both routers…
     </div>
     <Message v-else-if="planError" severity="error" :closable="false" class="my-2">{{ planError }}</Message>
 
-    <template v-else-if="plan">
+    <template v-else-if="plan && !plan.relay">
       <div class="lanwan-scheme my-2">
         <div class="lanwan-node">
           <b>{{ plan.upstream.hwId }}</b>
@@ -91,7 +115,7 @@ import Message from 'primevue/message'
 import { useDeviceStore } from '@/stores/useDeviceStore'
 import { useModeStore } from '@/stores/useModeStore'
 import { useLanWanStore } from '@/stores/useLanWanStore'
-import { isRival } from '@/utils/deviceFlags'
+import { isRival, isRelay } from '@/utils/deviceFlags'
 
 const props = defineProps({ device: { type: Object, default: null } })
 const emit = defineEmits(['can-apply'])
@@ -122,9 +146,23 @@ const leadsTo = (fromId, targetId) => {
 }
 
 const upstreamOptions = computed(() => deviceStore.devices
-  .filter(d => d.type === 'router' && String(d.id) !== String(props.device?.id) && !isRival(d) &&
+  .filter(d => (d.type === 'router' || isRelay(d)) && String(d.id) !== String(props.device?.id) && !isRival(d) &&
     d.booking?.isBooked && d.booking.bookedBy === deviceStore.currentUserId)
   .map(d => {
+    if (isRelay(d)) {
+      // LTE-мост отдаёт один адрес — один роутер на relay
+      const busyWith = lanWanStore.consumersOf(d.id).find(l => l.consumerId !== String(props.device?.id))
+      const busyName = busyWith ? deviceStore.devices.find(x => String(x.id) === busyWith.consumerId)?.hwId || busyWith.consumerId : ''
+      // подключён к роутеру как точка (MWS Connection) — WAN-ом быть не может
+      const apInfo = modeStore.getDeviceModeInfo(d.id)
+      const apOf = apInfo?.mode === 'extender_connect'
+        ? deviceStore.devices.find(x => String(x.id) === String(apInfo.routerId))?.hwId || apInfo.routerId : ''
+      return {
+        id: String(d.id),
+        label: `${d.hwId}${d.shortName ? ` · ${d.shortName}` : ''} — 4G relay${busyWith ? ` (WAN of ${busyName})` : apOf ? ` (access point in LAN of ${apOf})` : ''}`,
+        disabled: !!busyWith || !!apOf
+      }
+    }
     const mode = modeStore.getDeviceModeInfo(d.id)?.mode
     const extender = mode === 'extender' || mode === 'extender_connect'
     const loop = leadsTo(d.id, props.device?.id)
@@ -167,27 +205,29 @@ const resultSubnet = computed(() => {
   return `${plan.value.suggestion.ip.split('.').slice(0, 3).join('.')}.0/24`
 })
 
-const canApply = computed(() => !!plan.value && !busy.value &&
+const canApply = computed(() => !!plan.value && !busy.value && (plan.value.relay ||
   !(plan.value.conflict && plan.value.extenders.length) &&
-  !(plan.value.conflict && lanMode.value === 'manual' && manualError.value))
+  !(plan.value.conflict && lanMode.value === 'manual' && manualError.value)))
 watch(canApply, (v) => emit('can-apply', v), { immediate: true })
 
 const apply = async () => {
   if (!canApply.value) return false
   busy.value = true
   try {
-    const lan = !plan.value.conflict ? { mode: 'keep' }
+    const lan = plan.value.relay || !plan.value.conflict ? { mode: 'keep' }
       : lanMode.value === 'manual' ? { mode: 'manual', ip: manualIp.value } : { mode: 'auto' }
     await lanWanStore.apply(String(props.device.id), upstreamId.value, lan)
     toast.add({
       severity: 'success',
-      summary: 'WAN from router LAN',
-      detail: `${plan.value.consumer.hwId}: WAN = LAN of ${plan.value.upstream.hwId}`,
+      summary: plan.value.relay ? 'WAN from relay' : 'WAN from router LAN',
+      detail: plan.value.relay
+        ? `${plan.value.consumer.hwId}: WAN 1 = LTE via ${plan.value.upstream.hwId}`
+        : `${plan.value.consumer.hwId}: WAN = LAN of ${plan.value.upstream.hwId}`,
       life: 5000
     })
     return true
   } catch (err) {
-    toast.add({ severity: 'error', summary: 'Router LAN as WAN failed', detail: err.message, life: 8000 })
+    toast.add({ severity: 'error', summary: plan.value?.relay ? 'Relay as WAN failed' : 'Router LAN as WAN failed', detail: err.message, life: 8000 })
     return false
   } finally {
     busy.value = false

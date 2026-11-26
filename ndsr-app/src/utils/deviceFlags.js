@@ -13,7 +13,7 @@ export const isApSwitchOn = (device) =>
   ['true', 'yes', '1'].includes(String(device?.hwType ?? '').toLowerCase())
 
 // Устройству доступно MWS-подключение к роутеру через device:mwsConnected
-export const canMwsConnectType = (device) => device?.type === 'AP' || isApSwitchOn(device)
+export const canMwsConnectType = (device) => device?.type === 'AP' || isApSwitchOn(device) || isRelay(device)
 
 // Положение аппаратного переключателя (device.switchPosition, от сервера):
 // 'router' — A (Router): к роутеру по MWS не подключить, сначала переключить
@@ -46,3 +46,20 @@ export const hwSwitchTag = (device) => {
       'it is checked on Refresh mode and before MWS Connect. MWS Connect needs position B.'
   }
 }
+
+// type: 'relay' — LTE-модем в постоянном режиме relay (мост LTE ↔ LAN), как на
+// сервере (api/src/utils/deviceFlags.js). Режим не меняется; подключается
+// к WAN 1 роутера через WAN Settings роутера → «Router LAN / Relay». Пока
+// подключён, его CFK-контейнер остановлен — веб и VNC через портал недоступны.
+export const isRelay = (device) => String(device?.type ?? '').toLowerCase() === 'relay'
+
+// К роутеру — только коммутатором (device:mwsConnected), без смены режима:
+// AP с аппаратным переключателем и relay. Как на сервере.
+export const connectsBySwitchOnly = (device) => isApSwitchOn(device) || isRelay(device)
+
+export const RELAY_HINT =
+  'Relay (LTE bridge): the mode is permanent. Connect it either as WAN 1 of a booked router ' +
+  '(router → WAN Settings → Router LAN / Relay) or into the router LAN as an access point (MWS Connection).'
+export const RELAY_OFFLINE_HINT =
+  'In relay mode the device bridges LTE to LAN and has no management address in the portal network, ' +
+  'so its web interface and VNC are not available through the portal.'

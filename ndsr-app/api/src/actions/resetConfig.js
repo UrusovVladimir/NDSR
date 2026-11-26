@@ -3,6 +3,14 @@ import { Telnet } from "telnet-client";
 import { getDeviceById, devices,saveConfig } from "../devices.js";
 import { getManagmentID } from "./getManagmentID.js";
 
+// Сколько держать кнопку reset. 10 с не всем хватало: KMB-420 (relay) на 196
+// не сбросился — нужно ~15. Порядок: resetHoldMs устройства в devices.json →
+// RESET_HOLD_MS в env бэкенда → 15000. Границы 3–60 с.
+const resetHoldMs = (device) => {
+  const v = Number(device?.resetHoldMs ?? process.env.RESET_HOLD_MS ?? 15000);
+  return Number.isFinite(v) ? Math.min(60000, Math.max(3000, v)) : 15000;
+};
+
 
 /**
  * Вспомогательная функция для отправки команды и ожидания ответа (новый метод)
@@ -105,7 +113,7 @@ async function newReset(deviceId, maxRetries = 3) {
   }
 
   const portNum = device.resetPort;
-  const RESET_HOLD_TIME = 10000;
+  const RESET_HOLD_TIME = resetHoldMs(device);
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     console.log(`[NEW-RESET] Attempt ${attempt}/${maxRetries} for device: ${device.hwId}, port: ${portNum}`);
@@ -196,9 +204,9 @@ async function oldReset(deviceId, maxRetries = 3) {
       });
       console.log("[OLD-RESET] Result ON:", res);
 
-      // Ждем 10 секунд
-      console.log("[OLD-RESET] Waiting 10 seconds for device reset...");
-      await new Promise(resolve => setTimeout(resolve, 10000));
+      const holdMs = resetHoldMs(device);
+      console.log(`[OLD-RESET] Waiting ${holdMs / 1000} seconds for device reset...`);
+      await new Promise(resolve => setTimeout(resolve, holdMs));
 
       // Деактивируем reset
       console.log(`[OLD-RESET] Setting reset port ${device.resetPort} to 0`);

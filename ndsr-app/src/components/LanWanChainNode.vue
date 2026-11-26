@@ -2,13 +2,16 @@
   <!-- Узел схемы «LAN как WAN»: роутер и его потребители (рекурсивно) -->
   <div class="lw-node-wrap" :class="{ child: depth > 0 }">
     <div class="lw-node" :class="{ mine: isMine, offline: device && device.statusCode !== 200 }">
-      <i class="pi pi-circle-fill lw-dot"></i>
+      <i v-if="relay" class="bi bi-reception-4 lw-dot"></i>
+      <i v-else class="pi pi-circle-fill lw-dot"></i>
       <div class="lw-text">
         <b>{{ device ? device.hwId : node.id }}<span v-if="device?.shortName" class="lw-short"> · {{ device.shortName }}</span></b>
         <small v-if="node.link">
-          WAN ← LAN of {{ parentName }} (VLAN {{ node.link.vlan }})
+          <template v-if="node.link.relay">WAN 1 ← LTE via relay {{ parentName }} (VLAN {{ node.link.vlan }})</template>
+          <template v-else>WAN ← LAN of {{ parentName }} (VLAN {{ node.link.vlan }})</template>
           <template v-if="node.link.lanSubnet"> · LAN {{ node.link.lanSubnet }}<span v-if="node.link.lanChanged"> (changed)</span></template>
         </small>
+        <small v-else-if="relay">LTE relay · WAN source for {{ node.children.map(c => nameOf(c.id)).join(', ') }} (container stopped)</small>
         <small v-else>WAN source for {{ node.children.length }} router{{ node.children.length === 1 ? '' : 's' }}</small>
       </div>
     </div>
@@ -21,6 +24,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useDeviceStore } from '@/stores/useDeviceStore'
+import { isRelay } from '@/utils/deviceFlags'
 
 const props = defineProps({
   node: { type: Object, required: true },
@@ -29,6 +33,8 @@ const props = defineProps({
 
 const deviceStore = useDeviceStore()
 const device = computed(() => deviceStore.devices.find(d => String(d.id) === String(props.node.id)))
+const relay = computed(() => isRelay(device.value))
+const nameOf = (id) => deviceStore.devices.find(d => String(d.id) === String(id))?.hwId || id
 const isMine = computed(() => device.value?.booking?.bookedBy === deviceStore.currentUserId)
 const parentName = computed(() => {
   const id = props.node.link?.upstreamId
