@@ -13,6 +13,7 @@ import { register as registerPasswords } from './socket/handlers/passwords.js';
 import { register as registerChat } from './socket/handlers/chat.js';
 import { register as registerVm } from './socket/handlers/vm.js';
 import { register as registerAdminBulk } from './socket/handlers/adminBulk.js';
+import { register as registerAdminContainers } from './socket/handlers/adminContainers.js';
 import { register as registerConsoleCapture } from './socket/handlers/consoleCapture.js';
 import { register as registerConsoleTerminal } from './socket/handlers/consoleTerminal.js';
 import { register as registerLanWan } from './socket/handlers/lanWan.js';
@@ -60,6 +61,7 @@ function setupEvents(socket, io) {
   registerChat(socket, io);
   registerVm(socket, io);
   registerAdminBulk(socket, io);
+  registerAdminContainers(socket);
   registerConsoleCapture(socket);
   registerConsoleTerminal(socket);
   registerLanWan(socket, io);

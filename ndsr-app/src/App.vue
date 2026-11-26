@@ -3,6 +3,7 @@
     <Toast position="bottom-right" style="right:15px;" />
     <GlobalProgressDialog />
     <AdminBulkPowerDialog v-if="adminStore.isAdmin" />
+    <AdminContainersDialog v-if="adminStore.isAdmin" />
     <PrimeDeviceModal 
       ref="faqModal"
       :device="null"
@@ -20,6 +21,7 @@
       @show-add-user="openAddUserDialog"
       @reload-users="handleReloadUsers"
       @show-bulk-power="openBulkPower"
+      @show-containers="openContainers"
     />
     </Sidebar>
 
@@ -193,6 +195,7 @@ import SidebarContent from '@/components/SidebarContent.vue'
 import ChatWidget from '@/components/chat/ChatWidget.vue'
 import GlobalProgressDialog from '@/components/GlobalProgressDialog.vue' 
 import AdminBulkPowerDialog from '@/components/AdminBulkPowerDialog.vue'
+import AdminContainersDialog from '@/components/AdminContainersDialog.vue'
 import { useAdminStore } from '@/stores/useAdminStore'
 import PrimeDeviceModal from './components/PrimeDeviceModal.vue'
 import InputText from 'primevue/inputtext'
@@ -311,6 +314,10 @@ const newDevice = ref({
 const openBulkPower = () => {
   isSidebarOpen.value = false
   adminStore.showBulkPower = true
+}
+const openContainers = () => {
+  isSidebarOpen.value = false
+  adminStore.showContainers = true
 }
 
 const openAddDeviceDialog = () => {

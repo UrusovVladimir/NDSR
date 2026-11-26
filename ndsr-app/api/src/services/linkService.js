@@ -1,7 +1,7 @@
 // services/linkService.js — отключение экстендера от роутера без сокета.
 // Общий код device:mwsConnected (disconnect) и ночного сброса (nightlyReset).
 import { getDeviceById } from '../devices.js';
-import { isApSwitchOn } from '../utils/deviceFlags.js';
+import { isApSwitchOn, connectsBySwitchOnly } from '../utils/deviceFlags.js';
 import MWSConnectionManager from '../actions/mwsConnectionManager.js';
 import { connectToMws } from '../actions/connectToMws.js';
 import { makeAuthenticatedRequest } from '../actions/athentication.js';
@@ -94,7 +94,7 @@ async function disconnectExtenderInBackground(io, deviceId, routerId, { resetFol
   if (!device) throw new Error(`Device ${deviceId} not found`);
 
   let mode;
-  if (isApSwitchOn(device)) {
+  if (connectsBySwitchOnly(device)) {
     // disconnect пароль роутера не использует (снятие VLAN и пробросов)
     await connectToMws({ deviceId, routerId, action: 'disconnect', routerPassword: null }, universalPromptRegex);
     const result = await finishApDisconnect(deviceId, routerId);

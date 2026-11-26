@@ -138,6 +138,9 @@ export async function reconcileMwsForwards() {
           console.warn(`🔧 MWS ${extenderId} → ${saved.routerId}: restoring host forward ${port} → ${saved.routerIp}`);
           await dm.manageHostFirewall(port, saved.routerIp, 'setup');
         }
+      } else {
+        // Связки до 26.11.2026 — без ACCEPT в DOCKER-USER (идемпотентно)
+        await dm.dockerForwardAccept(port, saved.routerIp.split('/')[0], 'setup');
       }
 
       const container = containerNameOf(router);

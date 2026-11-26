@@ -178,11 +178,20 @@
           <div class="message-content">
             <div>
               <div><strong>No Active Connection</strong></div>
-              <div>This AP is not connected to any router</div>
+              <div>{{ isRelay(currentDevice) ? 'This relay is not connected to any router LAN' : 'This AP is not connected to any router' }}</div>
             </div>
           </div>
         </Message>
       </div>
+
+      <Message v-if="relayWanOf" severity="error" class="connection-info">
+        This relay is used as WAN of <strong>{{ relayWanOf }}</strong>. A relay is either a router WAN or an access
+        point in a router LAN — disconnect it there first ({{ relayWanOf }} → WAN Settings → Dismantle).
+      </Message>
+      <Message v-else-if="isRelay(currentDevice) && !currentConnection" severity="info" class="connection-info">
+        The relay LAN port is moved into the LAN VLAN of the selected router (as for an access point); the relay mode
+        does not change. Disconnect returns the port to the relay VLAN and power-cycles the relay.
+      </Message>
 
       <div v-if="hasValidPassword && !authError" class="router-password-section mb-4">
         <h6 class="section-title mb-3">Router Authentication:</h6>
@@ -607,7 +616,8 @@
 
 <script setup>
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { isRival, isApSwitchOn } from '@/utils/deviceFlags'
+import { isRival, isApSwitchOn, isRelay, connectsBySwitchOnly } from '@/utils/deviceFlags'
+import { useLanWanStore } from '@/stores/useLanWanStore'
 import { useToast } from 'primevue/usetoast'
 import { socket } from '@/socket'
 import Dialog from 'primevue/dialog'
@@ -887,7 +897,7 @@ const filteredWanTypes = computed(() => {
     return baseList
   }
 
-  const routerLanItem = { type: 'Router LAN (another router)', _id: ROUTER_LAN_ID }
+  const routerLanItem = { type: 'Router LAN / Relay', _id: ROUTER_LAN_ID }
 
   // Вставляем ПЕРЕД "Clear WAN type" (vlanId === '4094').
   // Если "Clear WAN type" в списке нет — кладём в конец.
@@ -925,10 +935,19 @@ const filteredFaqItems = computed(() => {
   )
 })
 
+// Relay, занятый как WAN роутера (Router LAN / Relay), — hwId этого роутера
+const lanWanStore = useLanWanStore()
+const relayWanOf = computed(() => {
+  if (modalType.value !== 'mwsConnection' || !isRelay(currentDevice.value)) return ''
+  const link = lanWanStore.consumersOf(currentDevice.value.id)[0]
+  if (!link) return ''
+  return deviceStore.devices.find(d => String(d.id) === String(link.consumerId))?.hwId || link.consumerId
+})
+
 const canConnect = computed(() => {
   // ручной режим без введённого пароля — подключать нечем
   const hasRouterPassword = useRouterPassword.value || !!manualRouterPassword.value
-  return modalValue.value !== null && availableRouters.value.length > 0 && hasRouterPassword
+  return modalValue.value !== null && availableRouters.value.length > 0 && hasRouterPassword && !relayWanOf.value
 })
 
 const getModalStyle = computed(() => {
@@ -1030,7 +1049,7 @@ const fetchCurrentConnection = async (deviceId) => {
       }
     }
 
-    if (device && isApSwitchOn(device)) {
+    if (device && connectsBySwitchOnly(device)) {
       await fetchAPDeviceConnection(deviceId, device)
     } else {
       currentConnection.value = null
@@ -1344,9 +1363,9 @@ const saveChanges = async (action = 'connect') => {
     
     const deviceId = currentDevice.value.id;
     
-    if (isApSwitchOn(currentDevice.value)) {
+    if (connectsBySwitchOnly(currentDevice.value)) {
       // Устройства с аппаратным переключателем (AP и, например, KN-4310 с
-      // type: router) — device:mwsConnected, без смены режима
+      // type: router) и relay — device:mwsConnected, без смены режима
       const saveData = {
         value: modalValue.value,
         type: 'mwsApConnection',  

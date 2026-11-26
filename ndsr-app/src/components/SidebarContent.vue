@@ -111,6 +111,13 @@
                   <span class="tool-desc">Power on/off, reboot, factory reset · admin</span>
                 </div>
               </div>
+              <div class="dropdown-item tool-item" @click="emit('show-containers')">
+                <i class="pi pi-box text-blue-500"></i>
+                <div class="tool-details">
+                  <span class="tool-label">Device Containers</span>
+                  <span class="tool-desc">Start / recreate, temporary DHCP for U-Boot · admin</span>
+                </div>
+              </div>
             </template>
 
             <!-- Управление пользователями -->
@@ -166,7 +173,8 @@ const emit = defineEmits([
   'show-add-device', 
   'show-add-user', 
   'reload-users',
-  'show-bulk-power'
+  'show-bulk-power',
+  'show-containers'
 ])
 
 const toast = useToast()

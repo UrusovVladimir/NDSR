@@ -4,7 +4,7 @@ import { getSSHConfig } from "../utils/hostConfig.js";
 import { getDeviceById, getParamRouter } from "../devices.js";
 import { IpDiscoveryService } from "../utils/ipDiscovery.js"; 
 import { saveMwsLink, getMwsLink, dropMwsLink, isRealExtenderIp } from "../state/mwsLinks.js";
-import { containerNameOf, isApSwitchOn } from "../utils/deviceFlags.js";
+import { containerNameOf, isApSwitchOn, isRelay } from "../utils/deviceFlags.js";
 
 export class MWSConnectionManager {
     static async getExtenderIpFromRouter(routerId, extenderMac, routerPassword = null, maxAttempts = 10, delay = 5000) {
@@ -46,7 +46,8 @@ export class MWSConnectionManager {
             // ✅ ОПРЕДЕЛЯЕМ ТИП УСТРОЙСТВА
             // hwType в конфигах — 'yes'/'true'/'1' (на 78 — 'yes'; раньше
             // сравнивали с 'true', и AP шли по короткому ожиданию 5×3 с)
-            const isAPDevice = device.type === 'AP' && isApSwitchOn(device);
+            // relay подключается так же, адрес в LAN роутера получает не сразу
+            const isAPDevice = (device.type === 'AP' && isApSwitchOn(device)) || isRelay(device);
             
             let hostTargetIp = router.ip.split('/')[0]; // IP роутера для хоста
             let containerTargetIp; // IP для контейнера

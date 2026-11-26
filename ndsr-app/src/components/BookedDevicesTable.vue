@@ -47,8 +47,9 @@
                     {{ deviceStore.bookedDevicesCount }} device{{ deviceStore.bookedDevicesCount !== 1 ? 's' : '' }}
                 </span>
                 
+                <!-- При выборе устройств — только действия над выбранными -->
                 <Button 
-                    v-if="deviceStore.bookedDevicesCount > 1"
+                    v-if="deviceStore.bookedDevicesCount > 1 && !bulkSelectedDevices.length"
                     icon="pi pi-trash" 
                     label="Release All"
                     class="p-button-outlined p-button-danger p-button-sm release-all-btn"
@@ -58,7 +59,7 @@
                     :disabled="releasingAllDevices"
                 />
                 <Button 
-                    v-if="deviceStore.bookedDevicesCount > 1"
+                    v-if="deviceStore.bookedDevicesCount > 1 && !bulkSelectedDevices.length"
                     icon="pi pi-refresh" 
                     label="FW Check All"
                     class="p-button-outlined p-button-sm"
@@ -78,6 +79,13 @@
         <!-- Схемы «LAN роутера как WAN» (кто чей WAN, подсети, разборка) -->
         <LanWanChains />
 
+        <!-- Долгое нажатие на строку (телефон / планшет) — то же меню, что правый клик -->
+        <div class="booked-table-touch"
+            @touchstart.passive="onRowTouchStart"
+            @touchmove.passive="cancelRowLongPress"
+            @touchend="onRowTouchEnd"
+            @touchcancel="cancelRowLongPress"
+        >
         <DataTable
             :key="`booked-table-${tableKey}-${deviceActionsStore.powerStatusVersion}`"
             :value="deviceStore.bookedDevices"
@@ -89,6 +97,9 @@
             removable-sort
             responsive-layout="scroll"
             class="booked-devices-table"
+            :row-class="bookedRowClass"
+            @row-click="onRowClick"
+            @row-contextmenu="onRowContextMenu"
         >
             <Column style="width: 2.5rem; padding-right: 0;">
                 <template #header>
@@ -118,7 +129,7 @@
             
             <Column field="hwId" header="Device" style="min-width: 180px;">
                 <template #body="{ data }">
-                    <div class="common-device-info-container" @click.stop="toggleQuickActions($event, data)">
+                    <div class="common-device-info-container" :class="{ 'quick-actions-trigger': isCompactScreen }" :data-device-id="data.id" @click="onDeviceCellClick($event, data)">
                         <div class="common-device-avatar" :class="getDeviceAvatarClass(data)">
                             <i :class="deviceIcon(data.type)" class="common-device-icon"></i>
                         </div>
@@ -138,7 +149,11 @@
                                 v-tooltip="'View device details'"></i>
                             </div>
                             
-                            <div v-if="!isRival(data)" class="common-device-hwid">
+                            <RelayTag v-if="isRelay(data)" :offline="data.statusCode !== 200" />
+                            <div v-if="isRelay(data)" class="common-device-hwid">
+                                Current Mode: <b>Relay</b>
+                            </div>
+                            <div v-else-if="!isRival(data)" class="common-device-hwid">
                                 Current Mode: <b>{{ getDisplayMode(data.id) }}</b>
                                 <i class="pi pi-refresh details-inline" 
                                 @click.stop="refreshDeviceMode(data.id)"
@@ -247,7 +262,12 @@
                 </template>
             </Column>
             
-            <Column header="Actions" style="min-width: 250px;">
+            <Column style="min-width: 250px;">
+                <template #header>
+                    <span v-tooltip.bottom="'Right-click a device row for power, VNC, mode, MWS, network and test VMs (Shift + right-click — browser menu)'">
+                        Actions <i class="pi pi-info-circle actions-hint-icon"></i>
+                    </span>
+                </template>
                 <template #body="{ data }">
                     <div class="actions-container">
                         <!-- В строке — частые: консоль, сброс, веб, Skip Wizard, снятие брони; остальное —
@@ -301,9 +321,10 @@
                             @click="runForwardCheck(data)"
                         />
 
-                        <!-- Skip Wizard — частая операция, поэтому в строке, а не в More -->
+                        <!-- Skip Wizard — частая операция, поэтому в строке, а не в More.
+                             Relay тоже: команды общие (EULA, easyconfig, пароль admin) -->
                         <Button
-                            v-if="data.type === 'router' && !isRival(data)"
+                            v-if="(data.type === 'router' || isRelay(data)) && !isRival(data)"
                             v-tooltip.bottom="isInitializing(data) ? 'Initializing…' : 'Skip Wizard (set password)'"
                             :icon="isInitializing(data) ? 'pi pi-spinner pi-spin' : 'bi bi-magic'"
                             class="p-button-sm p-button-outlined p-button-warning p-button-rounded action-btn"
@@ -319,20 +340,21 @@
                             :disabled="!isCurrentUserBooking(data) || releasingDeviceId === data.id"
                         />
 
-                        <span class="more-btn-wrap">
-                            <Button
-                                label="More"
-                                icon="pi pi-chevron-down"
-                                iconPos="right"
-                                class="p-button-sm p-button-outlined p-button-secondary more-btn"
-                                v-tooltip.bottom="'Power, VNC, mode, MWS, test VMs…'"
-                                aria-haspopup="true"
-                                @click="openActionsMenu($event, data)"
-                            />
-                            <Badge v-if="vmStore.vmsForDevice(data.id).length"
-                                :value="vmStore.vmsForDevice(data.id).length" class="vm-btn-badge"
-                                v-tooltip.bottom="'Test VMs attached'" />
-                        </span>
+                        <!-- Остальные действия — правой кнопкой по строке (rowContextMenu).
+                             Без мыши (сенсорный экран) правого клика нет — там «⋯» -->
+                        <Button
+                            icon="pi pi-ellipsis-h"
+                            class="p-button-sm p-button-outlined p-button-secondary p-button-rounded action-btn more-touch-btn"
+                            v-tooltip.bottom="'More actions'"
+                            aria-haspopup="true"
+                            @click="openActionsMenu($event, data)"
+                        />
+                        <Button v-if="vmStore.vmsForDevice(data.id).length"
+                            :label="String(vmStore.vmsForDevice(data.id).length)"
+                            icon="bi bi-pc-display"
+                            class="p-button-sm p-button-outlined p-button-rounded vm-count-btn"
+                            v-tooltip.bottom="'Test VMs attached'"
+                            @click="openVmDialog(data)" />
                     </div>    
                 </template>
             </Column>
@@ -343,11 +365,15 @@
                 </div>
             </template>
         </DataTable>
+        </div>
 
         <VmAttachDialog v-model:visible="showVmDialog" :device="vmDialogDevice" />
 
         <!-- Меню «⋯» в Actions: редкие действия по группам -->
         <Menu ref="actionsMenu" :model="actionsMenuItems" :popup="true" class="actions-more-menu" />
+        <!-- Те же действия — правой кнопкой по строке устройства -->
+        <ContextMenu ref="rowContextMenu" :model="contextMenuItems" class="actions-more-menu row-context-menu"
+            @hide="contextMenuOpen = false" />
 
         <!-- Floating Quick Actions Menu -->
         <OverlayPanel ref="quickActionsPanel" :showCloseIcon="true" :dismissable="true" class="quick-actions-panel">
@@ -396,7 +422,7 @@
                     />
                     
                     <Button
-                        v-if="!isRival(quickActionDevice)"
+                        v-if="!isRival(quickActionDevice) && (isExtenderConnected(quickActionDevice) || isInExtenderMode(quickActionDevice))"
                         label="Restore Switch & Reset"
                         icon="pi pi-undo"
                         class="p-button-sm p-button-outlined p-button-danger quick-action-btn"
@@ -414,11 +440,29 @@
                     />
                     
                     <Button
-                        v-if="!isRival(quickActionDevice)"
+                        v-if="!isRival(quickActionDevice) && quickActionDevice.type === 'router'"
                         label="WAN Settings"
                         icon="pi pi-globe"
                         class="p-button-sm p-button-outlined p-button-info quick-action-btn"
                         @click="executeQuickAction('wanSettings')"
+                    />
+
+                    <Button
+                        v-if="!isRival(quickActionDevice) && isExtenderConnected(quickActionDevice)"
+                        label="Check Forwarding"
+                        :icon="forwardChecking.has(String(quickActionDevice.id)) ? 'pi pi-spinner pi-spin' : 'pi pi-search'"
+                        class="p-button-sm p-button-outlined p-button-help quick-action-btn"
+                        :disabled="forwardChecking.has(String(quickActionDevice.id)) || isAnyOperationOnThisDevice(quickActionDevice)"
+                        @click="executeQuickAction('checkForward')"
+                    />
+
+                    <Button
+                        v-if="!isRival(quickActionDevice) && !isRelay(quickActionDevice)"
+                        label="Router LAN IP"
+                        icon="pi pi-sitemap"
+                        class="p-button-sm p-button-outlined p-button-secondary quick-action-btn"
+                        :disabled="!isCurrentUserBooking(quickActionDevice)"
+                        @click="executeQuickAction('routerLanIp')"
                     />
                     
                     <Button
@@ -453,11 +497,12 @@
                         label="Interface"
                         icon="bi bi-layout-sidebar"
                         class="p-button-sm p-button-outlined p-button-primary quick-action-btn"
+                        :disabled="!canOpenInterface(quickActionDevice)"
                         @click="executeQuickAction('openInterface')"
                     />
                     
                     <Button
-                        v-if="quickActionDevice.type === 'router' && !isRival(quickActionDevice)"
+                        v-if="(quickActionDevice.type === 'router' || isRelay(quickActionDevice)) && !isRival(quickActionDevice)"
                         :label="isInitializing(quickActionDevice) ? 'Init...' : 'Skip Wizard'"
                         :icon="isInitializing(quickActionDevice) ? 'pi pi-spinner pi-spin' : 'bi bi-magic'"
                         class="p-button-sm p-button-outlined p-button-warning quick-action-btn"
@@ -1467,7 +1512,8 @@
 
 <script setup>
 import { ref, reactive, computed, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { isRival, isApSwitchOn, canMwsConnectType, hwSwitchTag, isSwitchInRouterPosition, SWITCH_A_HINT } from '@/utils/deviceFlags'
+import { isRival, isApSwitchOn, canMwsConnectType, hwSwitchTag, isSwitchInRouterPosition, SWITCH_A_HINT, isRelay } from '@/utils/deviceFlags'
+import RelayTag from './RelayTag.vue'
 import { useToast } from 'primevue/usetoast'
 import { socket } from '@/socket'
 import { useDeviceStore } from '@/stores/useDeviceStore'
@@ -1489,6 +1535,7 @@ import Tag from 'primevue/tag'
 import Badge from 'primevue/badge'
 import Checkbox from 'primevue/checkbox'
 import Menu from 'primevue/menu'
+import ContextMenu from 'primevue/contextmenu'
 import InputText from 'primevue/inputtext'
 import Dropdown from 'primevue/dropdown'
 import Message from 'primevue/message'
@@ -1579,7 +1626,20 @@ const extendOptions = [
 ]
 
 // Переключение floating меню
+// Панель — только на небольших экранах (там тесно в строке и нет мыши);
+// на широких все действия — в строке и по правому клику (rowContextMenu)
+const COMPACT_SCREEN_QUERY = '(max-width: 1024px), (hover: none)'
+const compactMql = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(COMPACT_SCREEN_QUERY) : null
+const isCompactScreen = ref(!!compactMql?.matches)
+const onCompactChange = (e) => {
+    isCompactScreen.value = e.matches
+    if (!e.matches) quickActionsPanel.value?.hide()
+}
+compactMql?.addEventListener?.('change', onCompactChange)
+onUnmounted(() => compactMql?.removeEventListener?.('change', onCompactChange))
+
 const toggleQuickActions = (event, device) => {
+    if (!isCompactScreen.value) return
     quickActionDevice.value = device
     quickActionsPanel.value.toggle(event)
 }
@@ -1636,6 +1696,12 @@ const executeQuickAction = (action) => {
             break
         case 'vms':
             openVmDialog(device)
+            break
+        case 'checkForward':
+            runForwardCheck(device)
+            break
+        case 'routerLanIp':
+            openRouterIpDialog(device)
             break
     }
 }
@@ -1881,7 +1947,7 @@ const openMwsConnection = (device) => {
     emit('open-modal', device, 'mwsConnection')
 }
 
-const canRefreshMode = (device) => !isRival(device) && isCurrentUserBooking(device) && !isOffline(device) && 
+const canRefreshMode = (device) => !isRival(device) && !isRelay(device) && isCurrentUserBooking(device) && !isOffline(device) && 
     (device.booking?.accessPassword || device.booking?.passwordInvalidated)
 
 const getConnectedRouterInfo = (deviceId) => {
@@ -1979,7 +2045,7 @@ const canInitialize = (device) => {
 
 const canOpenInterface = (device) => isCurrentUserBooking(device) && !isOffline(device) && device.URL
 const canMwsConnect = (device) => !isRival(device) && isCurrentUserBooking(device)
-const canChangeMode = (device) => !isRival(device) && isCurrentUserBooking(device) && !isOffline(device)
+const canChangeMode = (device) => !isRival(device) && !isRelay(device) && isCurrentUserBooking(device) && !isOffline(device)
 const canOpenVnc = (device) => isCurrentUserBooking(device) && !isOffline(device) && device.vncUrl
 const canReboot = (device) => !isRival(device) && isCurrentUserBooking(device) && !isAnyOperationOnThisDevice(device)
 const canResetConfig = (device) => !isRival(device) && isCurrentUserBooking(device) && !isAnyOperationOnThisDevice(device)
@@ -2176,6 +2242,39 @@ const openActionsMenu = (event, device) => {
     actionsMenuDevice.value = device
     actionsMenu.value.toggle(event)
 }
+
+// Правый клик по строке — то же меню, что «⋯». Shift + правый клик —
+// обычное меню браузера (копировать и т.п.)
+const rowContextMenu = ref(null)
+const contextMenuOpen = ref(false)
+const onRowContextMenu = (event) => {
+    const e = event.originalEvent
+    if (e.shiftKey) return
+    // Android: contextmenu по долгому нажатию — меню уже открыто нашим таймером
+    if (touchMenuOpened) { e.preventDefault(); return }
+    if (longPressTimer) { cancelRowLongPress(); touchMenuOpened = true }
+    openRowMenu(event.data, e)
+}
+const openRowMenu = (device, e) => {
+    quickActionsPanel.value?.hide()
+    actionsMenuDevice.value = device
+    contextMenuOpen.value = true
+    rowContextMenu.value.show(e)
+}
+// ContextMenu группы превращает в подменю — раскладываем в плоский список:
+// имя устройства, затем группы с заголовками и разделителями
+const contextMenuItems = computed(() => {
+    const d = actionsMenuDevice.value
+    if (!d || !contextMenuOpen.value) return []
+    const items = [{ label: d.shortName ? `${d.hwId} · ${d.shortName}` : d.hwId, disabled: true, class: 'cm-device-header' }]
+    for (const group of actionsMenuItems.value) {
+        items.push({ separator: true })
+        items.push({ label: group.label, disabled: true, class: 'cm-group-header' })
+        items.push(...group.items)
+    }
+    if (items.length === 1) items.push({ separator: true }, { label: 'No more actions', disabled: true })
+    return items
+})
 
 const actionsMenuItems = computed(() => {
     const d = actionsMenuDevice.value
@@ -2486,6 +2585,73 @@ const toggleAllBulkOps = (checked) => {
 
 const clearBulkOps = () => {
     bulkOpSelected.value = new Set()
+}
+
+// Выбор и по клику на строку (не только чекбоксом). Кнопки, чекбокс, ссылки
+// и значки с @click.stop DataTable сам не передаёт; выделение текста мышью —
+// не клик для выбора
+const onRowClick = ({ originalEvent, data }) => {
+    if (!isBulkOpSelectable(data)) return
+    if (String(window.getSelection?.() || '').length) return
+    if (originalEvent?.target?.closest?.('.p-tag, .details-inline')) return
+    toggleBulkOp(data)
+}
+const bookedRowClass = (data) => ({
+    'row-selectable': isBulkOpSelectable(data),
+    'row-bulk-selected': bulkOpSelected.value.has(String(data.id))
+})
+// Ячейка устройства: на небольших экранах — быстрая панель (строку не
+// выбирает), на широких — обычный клик по строке
+const onDeviceCellClick = (event, device) => {
+    if (!isCompactScreen.value) return
+    event.stopPropagation()
+    toggleQuickActions(event, device)
+}
+
+// Долгое нажатие на строку = правый клик (на телефонах contextmenu нет —
+// iOS — или он приходит не всегда). Сработало — отменяем последующий клик,
+// чтобы строка не выбралась и меню не закрылось сразу
+const LONG_PRESS_MS = 550
+let longPressTimer = null
+let longPressStart = null
+let touchMenuOpened = false
+const cancelRowLongPress = (e) => {
+    if (e?.type === 'touchmove' && longPressStart) {
+        const t = e.touches?.[0]
+        if (t && Math.hypot(t.clientX - longPressStart.x, t.clientY - longPressStart.y) < 10) return
+    }
+    clearTimeout(longPressTimer)
+    longPressTimer = null
+    longPressStart = null
+}
+const onRowTouchStart = (e) => {
+    touchMenuOpened = false
+    cancelRowLongPress()
+    if (e.touches?.length !== 1) return
+    const target = e.target
+    const tr = target?.closest?.('tbody tr')
+    if (!tr || target.closest('button, a, input, .p-button, .p-checkbox')) return
+    const id = tr.querySelector('[data-device-id]')?.getAttribute('data-device-id')
+    const device = id && deviceStore.bookedDevices.find(d => String(d.id) === id)
+    if (!device) return
+    const t = e.touches[0]
+    longPressStart = { x: t.clientX, y: t.clientY }
+    const pos = { pageX: t.pageX, pageY: t.pageY }
+    longPressTimer = setTimeout(() => {
+        longPressTimer = null
+        longPressStart = null
+        if (touchMenuOpened) return
+        openRowMenu(device, { ...pos, stopPropagation() {}, preventDefault() {} })
+        touchMenuOpened = true
+        navigator.vibrate?.(15)
+    }, LONG_PRESS_MS)
+}
+const onRowTouchEnd = (e) => {
+    cancelRowLongPress()
+    if (touchMenuOpened && e.cancelable) e.preventDefault()
+    // Android шлёт contextmenu ещё во время удержания — после отпускания
+    // флаг больше не нужен (иначе мышь на гибридном устройстве не откроет меню)
+    setTimeout(() => { touchMenuOpened = false }, 400)
 }
 
 const openBulkOp = (op) => {
@@ -2948,6 +3114,7 @@ const deviceIcon = (type) => {
     const icons = {
         router: 'bi bi-router',
         AP: 'bi bi-wifi',
+        relay: 'bi bi-reception-4',
         switch: 'pi pi-sitemap'
     }
     return icons[type] || 'pi pi-question-circle'
@@ -3500,11 +3667,14 @@ onUnmounted(() => {
 }
 
 .common-device-info-container {
-    cursor: pointer;
+    cursor: default;
     transition: background-color 0.2s;
 }
+.common-device-info-container.quick-actions-trigger {
+    cursor: pointer;
+}
 
-.common-device-info-container:hover {
+.common-device-info-container.quick-actions-trigger:hover {
     background-color: var(--surface-hover);
     border-radius: 6px;
 }
@@ -3995,9 +4165,66 @@ onUnmounted(() => {
 .hw-switch-line .rival-tag {
     margin-left: 0;
 }
-.more-btn-wrap {
-    position: relative;
-    display: inline-flex;
+/* «⋯» — только без мыши (сенсорный экран): с мышью меню по правому клику */
+.more-touch-btn {
+    display: none !important;
+}
+@media (hover: none) {
+    .more-touch-btn {
+        display: inline-flex !important;
+    }
+}
+/* Обёртка для долгого нажатия — в раскладке не участвует */
+.booked-table-touch {
+    display: contents;
+}
+/* Выбор строки кликом */
+.booked-devices-table :deep(tbody > tr.row-selectable) {
+    cursor: pointer;
+}
+.booked-devices-table :deep(tbody > tr.row-bulk-selected > td) {
+    background: color-mix(in srgb, var(--primary-color, #3b82f6) 9%, transparent) !important;
+}
+.booked-devices-table :deep(tbody > tr.row-bulk-selected > td:first-child) {
+    box-shadow: inset 3px 0 0 var(--primary-color, #3b82f6);
+}
+/* Сенсорные: долгое нажатие открывает меню, а не выделение текста / выноску iOS */
+@media (hover: none) {
+    .booked-devices-table :deep(tbody > tr) {
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
+}
+.vm-count-btn {
+    height: 2rem !important;
+    padding: 0 0.6rem !important;
+    font-size: 0.75rem !important;
+    gap: 0.3rem;
+    color: #0f766e !important;
+    border-color: #0f766e !important;
+}
+.actions-hint-icon {
+    font-size: 0.75rem;
+    opacity: 0.6;
+    margin-left: 0.2rem;
+}
+:global(.row-context-menu .cm-device-header .p-menuitem-text) {
+    font-weight: 700;
+}
+:global(.row-context-menu .cm-group-header .p-menuitem-text) {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+/* заголовки — неактивные пункты, но не бледные (обычные неактивные — бледные) */
+:global(.row-context-menu .cm-device-header.p-disabled),
+:global(.row-context-menu .cm-group-header.p-disabled) {
+    opacity: 1;
+}
+:global(.row-context-menu .cm-group-header .p-menuitem-icon),
+:global(.row-context-menu .cm-device-header) {
+    cursor: default;
 }
 
 /* Проверка проброса: экстендер не отвечает — кнопка пульсирует */

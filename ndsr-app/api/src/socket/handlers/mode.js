@@ -2,7 +2,7 @@
 // device:disconnectExtender, device:getModeInfo, device:getMwsConnection, device:mwsConnected.
 import { on } from '../wrap.js';
 import { getDeviceById, getParamRouter, getDevicePassword } from '../../devices.js';
-import { isApSwitchOn } from '../../utils/deviceFlags.js';
+import { isApSwitchOn, isRelay, connectsBySwitchOnly } from '../../utils/deviceFlags.js';
 import MWSConnectionManager from '../../actions/mwsConnectionManager.js';
 import { applyWanChange } from '../../services/wanService.js';
 import { connectToMws } from '../../actions/connectToMws.js';
@@ -36,7 +36,7 @@ import {
 import { sendMwsProgress, sendModeChangeProgress } from '../../services/progress.js';
 import { requireLinkAccess } from '../../services/bookingService.js';
 import { finishApDisconnect } from '../../services/linkService.js';
-import { isInLanWanChain } from '../../services/lanWanService.js';
+import { isInLanWanChain, getLanWanLink, consumersOf } from '../../services/lanWanService.js';
 import { checkMwsForward, setDhcpReservation } from '../../services/mwsForwardService.js';
 import { linkIps } from '../../state/mwsLinks.js';
 import {
@@ -170,6 +170,29 @@ export function register(socket, io) {
         action: action
     });
     
+    // Подключаются так только устройства без смены режима: AP с аппаратным
+    // переключателем и relay. Роутером может быть только роутер (не relay).
+    if (action === 'connect') {
+        if (isRelay(router) || router.type !== 'router') {
+            return callback({ status: 'error', error: `${router.hwId}: only a router can be the MWS controller` });
+        }
+        // Relay — либо WAN роутера (Router LAN / Relay), либо точка в его LAN
+        if (isRelay(device)) {
+            const wanOf = consumersOf(deviceId)[0];
+            if (wanOf) {
+                return callback({ status: 'error', error: `${device.hwId} is used as WAN of ${getDeviceById(wanOf)?.hwId || wanOf} — disconnect it there first (WAN Settings → Dismantle)` });
+            }
+            if (!device.switchID || !device.switchPortLan || !device.vlanLocal) {
+                return callback({ status: 'error', error: `${device.hwId}: switchID, switchPortLan and vlanLocal must be set in devices.json` });
+            }
+        }
+        // Уже подключён к другому роутеру — сначала отключить
+        const cur = currentModes.get(String(deviceId));
+        if (cur?.mode === 'extender_connect' && cur.routerId && String(cur.routerId) !== String(routerId)) {
+            return callback({ status: 'error', error: `${device.hwId} is already connected to ${getDeviceById(cur.routerId)?.hwId || cur.routerId} — disconnect it first` });
+        }
+    }
+
     // 🔑 MWS: пароль роутера — ручной или с самого роутера, проверен на нём.
     // disconnect пароль роутера не использует (снятие VLAN и пробросов).
     let finalRouterPassword = null;
@@ -200,6 +223,18 @@ export function register(socket, io) {
         || deviceBookings.get(deviceId)?.accessPassword
         || dailyPasswords.today.value;
     
+    // MAC нужен, чтобы найти устройство в DHCP/ARP роутера (правило в его
+    // контейнере, сверка пробросов). Пусто — читаем с устройства, пока оно
+    // ещё в своём VLAN. Не вышло — подключаем, но веб через портал не
+    // заработает, пока MAC не задан в devices.json.
+    if (action === 'connect' && isRelay(device)) {
+        try {
+            await ensureExtenderMac(device, device.checkDeviceMode || device.checkUrl || device.URL, devicePassword);
+        } catch (err) {
+            console.warn(`⚠️ ${device.hwId}: ${err.message}`);
+        }
+    }
+
     // ✅ ПОДГОТАВЛИВАЕМ ДАННЫЕ ДЛЯ connectToMws
     const mwsData = {
         deviceId,
@@ -376,6 +411,10 @@ export function register(socket, io) {
         io.emit('device:modeChangeResult', { deviceId, success: false, error, timestamp: Date.now() });
       };
       
+      // Relay (LTE-мост) — режим постоянный; к relay экстендер не подключить
+      if (isRelay(getDeviceById(deviceId))) return refuse('Relay mode is permanent — the mode of this device cannot be changed');
+      if (routerId && isRelay(getDeviceById(routerId))) return refuse('A relay cannot be used as the router for an extender');
+
       // Подключённый экстендер нельзя просто перевести в router/extender:
       // связка (порт свича в VLAN роутера, пробросы, mws_links) осталась бы,
       // а портал считал бы устройство роутером (77, 2312 → 2710, 29.10.2026).
@@ -810,6 +849,12 @@ export function register(socket, io) {
       
       if (!device || !router) {
         throw new Error(`Устройство ${deviceId} или роутер ${routerId} не найдены`);
+      }
+      
+      // Relay и AP с переключателем режим не меняют — их отключает
+      // device:mwsConnected disconnect (порт свича назад, пробросы, ребут)
+      if (connectsBySwitchOnly(device)) {
+        throw new Error(`${device.hwId}: disconnect it with MWS Connection → Disconnect`);
       }
       
       // ✅ ДЛЯ ОТКЛЮЧЕНИЯ ВСЕГДА ИСПОЛЬЗУЕМ URL ЧЕРЕЗ РОУТЕР

@@ -217,6 +217,7 @@
                     <Tag :value="hwSwitchTag(data).value" icon="pi pi-lock" :severity="hwSwitchTag(data).severity" class="hw-switch-tag"
                       v-tooltip="hwSwitchTag(data).tooltip" />
                   </div>
+                  <RelayTag v-if="isRelay(data)" :offline="data.statusCode !== 200" />
                   <div class="common-device-hwid">Country: {{ data.country }}</div>
                 </div>
               </div>
@@ -364,7 +365,8 @@ import ProgressModal from './ProgressModal.vue'
 import ChangeModeModal from './ChangeModeModal.vue'
 import FirmwareVersion from '@/components/FirmwareVersion.vue'
 import BookedDevicesTable from './BookedDevicesTable.vue'
-import { isRival, isApSwitchOn, hwSwitchTag } from '@/utils/deviceFlags'
+import { isRival, isApSwitchOn, hwSwitchTag, isRelay } from '@/utils/deviceFlags'
+import RelayTag from './RelayTag.vue'
 import { useModeStore } from '@/stores/useModeStore'
 import Tag from 'primevue/tag'
 import { useClipboardStore } from '@/stores/useClipboardStore'
@@ -377,7 +379,7 @@ const modeStore = useModeStore()
 // Режим в таблице «Our Devices» (как «Current Mode» в «My Booked Devices»);
 // неизвестный не показываем
 const MODE_LABELS = { router: 'Router', extender: 'Extender', extender_connect: 'Extender (Connected)' }
-const modeLabel = (device) => MODE_LABELS[modeStore.getDeviceModeInfo(device.id)?.mode] || ''
+const modeLabel = (device) => isRelay(device) ? 'Relay' : (MODE_LABELS[modeStore.getDeviceModeInfo(device.id)?.mode] || '')
 const connectedTo = (device) => {
   const info = modeStore.getDeviceModeInfo(device.id)
   if (info?.mode !== 'extender_connect' || !info.routerId) return ''
@@ -632,6 +634,7 @@ const deviceIcon = (type) => {
   const icons = {
     router: 'bi bi-router',
     AP: 'bi bi-wifi',
+    relay: 'bi bi-reception-4',
     switch: 'pi pi-sitemap'
   }
   return icons[type] || 'pi pi-question-circle'

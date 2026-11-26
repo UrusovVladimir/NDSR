@@ -43,16 +43,24 @@
           
           <!-- MWS Connection -->
           <Button
-              v-if="device.type === 'AP'"
-              v-tooltip="'MWS Connection'"
+              v-if="device.type === 'AP' || relay"
+              v-tooltip="relay ? 'MWS Connection (into router LAN as an access point)' : 'MWS Connection'"
               icon="pi pi-wifi"
               class="p-button-sm p-button-outlined p-button-success p-button-rounded modern-btn"
               :disabled="!canMwsConnect || isAnyOperationInProgress"
               @click="$emit('open-modal', device, 'mwsConnection')"
           />
 
+          <!-- Relay: режим постоянный — вместо Change Mode метка -->
+          <span
+              v-if="relay"
+              class="relay-mode-badge"
+              v-tooltip.bottom="RELAY_HINT"
+          ><i class="bi bi-reception-4"></i> Relay · fixed</span>
+
           <!-- Change Mode -->
           <Button
+              v-else
               v-tooltip="'Change Mode'"
               icon="pi pi-wrench"
               class="p-button-sm p-button-outlined p-button-rounded modern-btn"
@@ -190,7 +198,7 @@
 
 <script setup>
 import { ref, computed, inject } from 'vue'
-import { isRival } from '@/utils/deviceFlags'
+import { isRival, isRelay, RELAY_HINT } from '@/utils/deviceFlags'
 import { storeToRefs } from 'pinia'
 import { useToast } from 'primevue/usetoast'
 import { useDeviceActionsStore } from '@/stores/useDeviceActionsStore'
@@ -246,12 +254,13 @@ const isBookedByCurrentUser = computed(() => {
 
 const isOffline = computed(() => props.device.statusCode !== 200)
 const rival = computed(() => isRival(props.device))
+const relay = computed(() => isRelay(props.device))
 
 // ✅ Логика доступности кнопок
 const canInitialize = computed(() => isBookedByCurrentUser.value && !isOffline.value)
 const canOpenInterface = computed(() => isBookedByCurrentUser.value && !isOffline.value && props.device.URL)
-const canMwsConnect = computed(() => isBookedByCurrentUser.value && !isOffline.value)
-const canChangeMode = computed(() => isBookedByCurrentUser.value && !isOffline.value)
+const canMwsConnect = computed(() => isBookedByCurrentUser.value && (!isOffline.value || relay.value))
+const canChangeMode = computed(() => isBookedByCurrentUser.value && !isOffline.value && !relay.value)
 const canOpenVnc = computed(() => isBookedByCurrentUser.value && !isOffline.value && props.device.vncUrl)
 const canReboot = computed(() => isBookedByCurrentUser.value)
 const canResetConfig = computed(() => isBookedByCurrentUser.value)
@@ -372,5 +381,18 @@ const openDeviceInterface = () => {
     margin-bottom: 1rem;
     margin-right: 0;
   }
+}
+.relay-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0 0.6rem;
+  height: 2rem;
+  border-radius: 1rem;
+  border: 1px solid var(--surface-300);
+  color: var(--text-color-secondary);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  cursor: default;
 }
 </style>

@@ -212,10 +212,12 @@ export class DockerManager {
             if (action === 'setup') {
                 console.log(`🔧 ХОСТ: настраиваем проброс порта ${port} -> ${formattedIp}`);
                 await this.firewallManager.updateRule(port, formattedIp);
+                await this.dockerForwardAccept(port, formattedIp, 'setup');
             } else {
                 // ✅ УДАЛЯЕМ ТОЛЬКО ПРАВИЛА С ЭТИМ IP
                 console.log(`🔧 ХОСТ: удаляем проброс порта ${port} -> ${formattedIp}`);
                 await this.firewallManager.deleteRule(port, formattedIp);
+                await this.dockerForwardAccept(port, formattedIp, 'remove');
             }
             return true;
         } catch (error) {
@@ -224,13 +226,32 @@ export class DockerManager {
         }
     }
 
+    // DNAT хоста ведёт порт экстендера в CFK роутера (<routerIp>:<port>) — этот
+    // порт Docker не публиковал, и Docker 28+ в DOCKER-FORWARD такой трафик
+    // отбрасывает: из сети портала (бэкенд, проверка статуса) и снаружи
+    // экстендер был недоступен (196, 26.11.2026: KMB-420 → NC-1013, таймаут
+    // http://<хост>:420). Пропускаем только то, что прошло наш DNAT:
+    // conntrack DNAT + точный адрес и порт. Нет цепочки DOCKER-USER
+    // (Docker не на iptables) — ничего не делаем. Сбой не фатален.
+    async dockerForwardAccept(port, ip, action = 'setup') {
+        const rule = `DOCKER-USER -d ${ip}/32 -p tcp --dport ${Number(port)} -m conntrack --ctstate DNAT -j ACCEPT`;
+        const script = action === 'setup'
+            ? `iptables -n -L DOCKER-USER >/dev/null 2>&1 || exit 0; iptables -C ${rule} 2>/dev/null || iptables -I ${rule}`
+            : `while iptables -D ${rule} 2>/dev/null; do :; done; true`;
+        try {
+            await this.sshManager.executeCommand(`sh -c '${script}'`);
+        } catch (err) {
+            console.warn(`⚠️ ХОСТ: DOCKER-USER accept ${ip}:${port} (${action}): ${err.message}`);
+        }
+    }
+
     async waitForAPInDHCP(routerId, apMac, routerPassword = null, maxAttempts = 15, delay = 5000) {
         console.log(`⏳ Ожидание появления AP ${apMac} в DHCP bindings...`);
-        
+
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
                 console.log(`🔍 Попытка ${attempt}/${maxAttempts} поиска AP в DHCP...`);
-                
+
                 const router = getParamRouter(routerId);
                 const dhcpBindings = await makeAuthenticatedRequest(
                     router.URL,
