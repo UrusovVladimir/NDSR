@@ -38,6 +38,20 @@ export function assertRciOk(response, what) {
   throw new Error(`${what}: ${m ? m[1] : text.slice(0, 200)}`);
 }
 
+// Заводское состояние: пока EULA (и DPN, если есть) не приняты, устройство
+// не меняет ни пароль, ни режим. Принимаем перед сменой режима; сохраняем,
+// чтобы пережило перезагрузку после смены режима (как Skip Wizard)
+export async function acceptEulaDpn(url, login, password) {
+  const res = await makeAuthenticatedRequest(url, login, password, '/rci/', 'POST', [
+    { eula: { accept: {} } },
+    { dpn: { accept: {} } },
+    { system: { configuration: { save: true } } }
+  ]);
+  assertRciOk(res, 'accept EULA/DPN');
+}
+
+export const isEulaError = (error) => /(EULA|DPN) not accepted/i.test(String(error?.message || error || ''));
+
 export const isMemberModeBlocked = (error) => /blocked in MWS member mode/i.test(String(error?.message || error || ''));
 
 export async function fetchMwsMembers(routerUrl, routerPassword) {

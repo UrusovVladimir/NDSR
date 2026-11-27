@@ -7,7 +7,9 @@ import {
   isUnauthorizedCandidate,
   assertRciOk,
   findMwsMember,
-  normMac
+  normMac,
+  acceptEulaDpn,
+  isEulaError
 } from "./mwsRci.js";
 import axios from "axios";
 import { connectToMws } from "./connectToMws.js"; 
@@ -122,20 +124,6 @@ export const checkDeviceMode = async (url, login, password) => {
 
 
 // Пароль admin на устройстве (как Skip Wizard) + проверка входа с новым
-// Заводское состояние: пока EULA (и DPN, если есть) не приняты, устройство
-// не меняет ни пароль, ни режим. Принимаем перед сменой режима; сохраняем,
-// чтобы пережило перезагрузку после смены режима (как Skip Wizard)
-async function acceptEulaDpn(url, login, password) {
-  const res = await makeAuthenticatedRequest(url, login, password, '/rci/', 'POST', [
-    { eula: { accept: {} } },
-    { dpn: { accept: {} } },
-    { system: { configuration: { save: true } } }
-  ]);
-  assertRciOk(res, 'accept EULA/DPN');
-}
-
-const isEulaError = (error) => /EULA not accepted/i.test(String(error?.message || error || ''));
-
 async function setAdminPassword(url, oldPassword, newPassword) {
   const res = await makeAuthenticatedRequest(url, 'admin', oldPassword, '/rci/', 'POST', [
     { user: { password: { name: 'admin', password: newPassword } } },
