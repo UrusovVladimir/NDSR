@@ -65,6 +65,8 @@ export function register(socket) {
         success: true,
         deviceName: device.shortName ? `${device.hwId} · ${device.shortName}` : device.hwId,
         target: `${target.host}:${target.port}`,
+        // Кнопка Reboot в окне (device:reboot, power.js) — только с портом питания
+        canReboot: Boolean(device.rebootPort),
         devicePassword: getEffectiveDevicePassword(deviceId) ||
           (booking && !booking.passwordInvalidated ? booking.accessPassword : null) || null
       });
