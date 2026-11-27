@@ -120,6 +120,7 @@ const openFileManager = () => {
 }
 
 .sidebar-toggle {
+  flex-shrink: 0; /* на узком экране flex сжимал кнопку в полоску */
   color: #ffc107 !important;
   border: 1px solid rgba(255, 193, 7, 0.3) !important;
   background: rgba(255, 193, 7, 0.1) !important;
@@ -165,6 +166,7 @@ const openFileManager = () => {
   display: flex;
   align-items: center;
   gap: 1rem;
+  min-width: 0;
 }
 
 .password-display {
@@ -245,6 +247,7 @@ const openFileManager = () => {
 
 /* Единый стиль для всех кнопок-переключателей */
 .action-toggle {
+  flex-shrink: 0;
   color: #ffc107 !important;
   border: 1px solid rgba(255, 193, 7, 0.3) !important;
   background: rgba(255, 193, 7, 0.1) !important;
@@ -334,6 +337,50 @@ const openFileManager = () => {
   }
 }
 
+/* Телефоны: заголовок прячем, у пользователя остаётся иконка (имя — в меню),
+   плашка пароля сжимается, кнопки сохраняют квадратный размер */
+@media (max-width: 600px) {
+  .app-header {
+    padding: 0.5rem 0.75rem;
+    gap: 0.5rem;
+  }
+
+  .header-left {
+    flex: 0 0 auto;
+  }
+
+  .header-title {
+    display: none;
+  }
+
+  .header-right {
+    flex: 1;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+
+  .password-display {
+    min-width: 0;
+    max-width: none;
+    flex: 0 1 auto;
+    padding: 0.375rem 0.625rem;
+  }
+
+  .action-toggle.user-toggle {
+    width: 2.25rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .action-toggle.user-toggle :deep(.p-button-label) {
+    display: none;
+  }
+
+  .action-toggle.user-toggle :deep(.p-button-icon) {
+    margin: 0;
+  }
+}
+
 /* Планшеты */
 @media (min-width: 769px) and (max-width: 1024px) {
   .app-header {
@@ -351,14 +398,15 @@ const openFileManager = () => {
 
 /* Улучшения для touch devices */
 @media (hover: none) and (pointer: coarse) {
+  /* кнопки — квадратные 44×44 (раньше росли только в высоту) */
   .sidebar-toggle,
-  .action-toggle,
-  .password-display {
-    min-height: 44px;
+  .action-toggle {
+    width: 44px;
+    height: 44px;
   }
 
   .password-display {
-    min-height: 52px;
+    min-height: 44px;
   }
 
   .sidebar-toggle:active,
@@ -374,6 +422,56 @@ const openFileManager = () => {
 .action-toggle,
 .password-display {
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Очень узкий экран: плашка пароля становится квадратной кнопкой с ключом
+   (клик по-прежнему копирует пароль); если кнопки всё равно не влезают —
+   переносятся на вторую строку, а не уезжают за край. Блок стоит после touch-стилей,
+   чтобы перебить их min-height. */
+@media (max-width: 420px) {
+  .header-right {
+    flex-wrap: wrap;
+    row-gap: 0.5rem;
+  }
+
+  .password-display {
+    flex: 0 0 auto;
+    width: 2.25rem;
+    height: 2.25rem;
+    min-height: 0;
+    padding: 0;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .password-content {
+    justify-content: center;
+    gap: 0;
+  }
+
+  .password-info,
+  .copy-icon {
+    display: none;
+  }
+
+  .password-icon {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 600px) and (hover: none) and (pointer: coarse) {
+  .action-toggle.user-toggle {
+    width: 44px;
+  }
+}
+
+@media (max-width: 420px) and (hover: none) and (pointer: coarse) {
+  .password-display {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 /* Анимация пульсации для cron при включении */

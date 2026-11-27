@@ -3478,6 +3478,9 @@ onUnmounted(() => {
     gap: 0.75rem;
     justify-content: flex-end;
     flex-wrap: wrap;
+    /* высота p-button-sm с рамкой (42px): шапка не прыгает, когда появляются
+       кнопки выбранных устройств или Release All (иначе — только иконка, 38px) */
+    min-height: 2.625rem;
 }
 
 @media (max-width: 768px) {
