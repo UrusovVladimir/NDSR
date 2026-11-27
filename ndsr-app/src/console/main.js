@@ -21,6 +21,7 @@ const deviceId = new URLSearchParams(location.hash.slice(1)).get('device')
 const titleEl = document.getElementById('con-title')
 const statusEl = document.getElementById('con-status')
 const passBtn = document.getElementById('con-pass')
+const rebootBtn = document.getElementById('con-reboot')
 const reconnectBtn = document.getElementById('con-reconnect')
 const toastEl = document.getElementById('con-toast')
 
@@ -144,6 +145,7 @@ function open() {
     titleEl.textContent = deviceName
     document.title = `Console — ${deviceName}`
     passBtn.hidden = !devicePassword
+    rebootBtn.hidden = !res.canReboot
     setStatus(`Connected to ${res.target}`, 'ok')
     term.focus()
   })
@@ -166,6 +168,33 @@ passBtn.addEventListener('click', () => {
   if (!opened) return showToast('Not connected to the console')
   if (devicePassword) send(devicePassword)
   showToast('Password typed — press Enter')
+  term.focus()
+})
+
+// Reboot — то же, что кнопка на портале (device:reboot): питание через
+// контроллер, бронь проверяет бэкенд. Ответ приходит, когда устройство снова
+// в сети или через 2 минуты; вывод загрузки виден здесь же.
+let rebooting = false
+rebootBtn.addEventListener('click', () => {
+  if (rebooting) return
+  if (!confirm(`Reboot ${deviceName}? The power will be switched off and on.`)) return term.focus()
+  rebooting = true
+  rebootBtn.disabled = true
+  rebootBtn.textContent = 'Rebooting…'
+  note('reboot requested (power cycle)', 33)
+  const done = (text, color) => {
+    rebooting = false
+    rebootBtn.disabled = false
+    rebootBtn.textContent = 'Reboot'
+    note(text, color)
+    showToast(text)
+  }
+  socket.timeout(180000).emit('device:reboot', deviceId, (err, res) => {
+    if (err) return done('reboot: no answer from the portal', 31)
+    if (res?.status !== 'ok') return done(`reboot failed: ${res?.error || 'unknown error'}`, 31)
+    if (res.deviceStatus === 'timeout') return done('reboot done, the device is not back online yet', 33)
+    done('reboot done, the device is online', 32)
+  })
   term.focus()
 })
 
