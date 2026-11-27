@@ -24,7 +24,9 @@
 // пользователя, один потребитель. CFK-контейнер relay сидит в том же VLAN
 // (docker-net-dhcp) и мог бы занять адрес LTE раньше роутера — на время
 // связи он останавливается, при разборке запускается (без аренды — с
-// временным DHCP, services/containerAdmin.js).
+// временным DHCP, services/containerAdmin.js). До коммутатора relay
+// переводится в режим relay (POST /rci/ system mode relay); в заводском
+// состоянии сначала принимаются EULA/DPN.
 import { getDeviceById } from '../devices.js';
 import { lanWanLinks } from '../state/lanWanLinks.js';
 import { currentModes } from '../state/modes.js';
@@ -32,7 +34,7 @@ import { deviceBookings } from '../state/bookings.js';
 import { getIO } from '../state/io.js';
 import { makeAuthenticatedRequest } from '../actions/athentication.js';
 import { sessionManager } from '../actions/sessionManager.js';
-import { assertRciOk } from '../actions/mwsRci.js';
+import { assertRciOk, acceptEulaDpn, isEulaError } from '../actions/mwsRci.js';
 import { getPasswordCandidates, tryWithPasswords } from './passwordService.js';
 import { applyWanChange } from './wanService.js';
 import { initializeDockerManager } from './docker.js';
@@ -366,9 +368,35 @@ async function startRelayContainer(relay) {
   console.log(`🔀 ${relay.hwId}: container started (temporary DHCP)`);
 }
 
+// Режим relay на самом модеме — до остановки его контейнера (портал ходит к
+// relay через контейнер) и до коммутатора. Заводское состояние (EULA/DPN не
+// приняты) режим не меняет — принимаем и повторяем.
+async function ensureRelayMode(relay, owner) {
+  const password = await devicePassword(relay.id, owner);
+  const setMode = async () => assertRciOk(
+    await rci(relay, password, '/rci/', 'POST', [{ system: { mode: { mode: 'relay' } } }]),
+    `${relay.hwId}: system mode relay`);
+  try {
+    await setMode();
+  } catch (err) {
+    if (!isEulaError(err)) throw err;
+    console.log(`📜 ${relay.hwId}: relay mode needs EULA/DPN — accepting and retrying`);
+    await acceptEulaDpn(relay.checkUrl, 'admin', password);
+    await setMode();
+  }
+  assertRciOk(await rci(relay, password, '/rci/', 'POST', [{ system: { configuration: { save: true } } }]),
+    `${relay.hwId}: configuration save`);
+  console.log(`📡 ${relay.hwId}: system mode relay`);
+}
+
 async function applyRelayWan(io, owner, consumer, relay) {
   const id = String(consumer.id);
   const vlan = String(relay.vlanLocal);
+  try {
+    await ensureRelayMode(relay, owner);
+  } catch (err) {
+    throw new Error(`${relay.hwId}: cannot switch to relay mode: ${err.message}`);
+  }
   await stopRelayContainer(relay);
   try {
     const res = await applyWanChange(io, id, vlan, { stateType: { type: 'router_lan', upstreamId: String(relay.id), vlan, relay: true } });
