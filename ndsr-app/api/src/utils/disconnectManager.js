@@ -1,15 +1,13 @@
 import { getSSHConfig } from "../utils/hostConfig.js";
 import { SSHManager } from "../actions/sshManager.js";
 import { DockerManager } from "./dockerManager.js";
-import { getDeviceById, getParamRouter, wanTypes } from "../devices.js";
-import { getManagmentID } from "../actions/getManagmentID.js";
-import { TelnetConnection } from "../actions/telnetClassEthernet.js";
+import { getDeviceById, getParamRouter } from "../devices.js";
+import { detachSwitchPort } from "../actions/switchDetach.js";
 import { makeAuthenticatedRequest } from "../actions/athentication.js";
 import { findMwsMember, releaseMwsMember, assertRciOk, isMemberModeBlocked } from "../actions/mwsRci.js";
 import { resolveRouterPassword } from "../services/passwordService.js";
 
 
-const universalPromptRegex = /.*[# ]/i;
 
 export class DisconnectManager {
     /**
@@ -233,171 +231,19 @@ export class DisconnectManager {
             throw new Error(`Не удалось отправить команды на устройство: ${error.message}`);
         }
     }
+    // LAN-порт экстендера → его VLAN, прочь из VLAN роутера; результат
+    // проверяется на коммутаторе, не подтвердился — ошибка (switchDetach.js)
     static async reconfigureSwitchWithLocalVlan(deviceId, routerId) {
-        try {
-            console.log(`🔧 Перенастройка свича для отключения экстендера ${deviceId} от роутера ${routerId}`);
-            
-            const device = getDeviceById(deviceId);
-            if (!device) {
-                throw new Error(`Устройство ${deviceId} не найдено`);
-            }
-            const router = getParamRouter(routerId);
-            if (!router) {
-                throw new Error(`Роутер ${routerId} недоступен или не найден`);
-            }
-    
-            // Получаем команды для настройки VLAN
-            let ON_PVID = wanTypes.find(command => "onVlanPVID" === command.setting);
-            let OFF_VLAN_FIX_PORT = wanTypes.find(command => "offVlanFixPort" === command.setting);
-            
-            if (!ON_PVID || !OFF_VLAN_FIX_PORT) {
-                throw new Error('Не найдены команды для настройки VLAN');
-            }
-    
-            const deviceVlanLocal = device.vlanLocal;
-            const routerVlanLocal = router.vlanLocal;
-            const deviceSwitchPort = device.switchPortLan;
-            
-            console.log(`🔧 Настройка отключения:`);
-            console.log(`   - Устройство ${deviceId}: порт ${deviceSwitchPort} -> VLAN ${deviceVlanLocal}`);
-            console.log(`   - Роутер ${routerId}: убираем порт ${deviceSwitchPort} из VLAN ${routerVlanLocal}`);
-    
-            const IPs = process.env.SWITCH_IPs;
-            const switchAddress = getManagmentID(IPs);
-            
-            // ✅ ПРОВЕРЯЕМ НАХОДЯТСЯ ЛИ УСТРОЙСТВО И РОУТЕР НА ОДНОМ СВИТЧЕ
-            const switchBaseUrlDevice = switchAddress[device.switchID];
-            const switchBaseUrlRouter = switchAddress[router.switchID];
-            
-            console.log(`🔍 Проверка расположения устройств:`);
-            console.log(`   - Свич устройства: ${switchBaseUrlDevice}`);
-            console.log(`   - Свич роутера: ${switchBaseUrlRouter}`);
-            console.log(`   - На одном свитче: ${switchBaseUrlDevice === switchBaseUrlRouter}`);
-    
-            if (switchBaseUrlDevice === switchBaseUrlRouter) {
-                // ✅ ВАРИАНТ 1: УСТРОЙСТВО И РОУТЕР НА ОДНОМ СВИТЧЕ
-                console.log(`🔧 Устройство и роутер на одном свитче, выполняем все операции за одно подключение`);
-                
-                const connection = new TelnetConnection(switchBaseUrlDevice, process.env.SWITCH_LOGIN, process.env.SWITCH_PASSWORD);
-                await connection.connect();
-    
-                try {
-                    await connection.executeCommand('configure', null, universalPromptRegex);
-                    
-                    // 1. Настраиваем порт устройства на его VLAN
-                    console.log(`🔧 Настраиваем порт ${deviceSwitchPort} на VLAN устройства ${deviceVlanLocal}`);
-                    
-                    for (let cmd of ON_PVID.commands) {
-                        console.log(`   → ${cmd}`);
-                        if (cmd === "interface port-channel") {
-                            await connection.executeCommand(cmd, deviceSwitchPort, universalPromptRegex);
-                        } else if (cmd === "pvid") {
-                            console.log(`🔧 PVID на порту: ${deviceVlanLocal}`);
-                            await connection.executeCommand(cmd, deviceVlanLocal, universalPromptRegex);
-                            await connection.executeCommand(cmd, null, universalPromptRegex);
-                        } else {
-                            await connection.executeCommand('exit', null, universalPromptRegex);
-                        }
-                        await new Promise(resolve => setTimeout(resolve, 500));
-                    }
-                    await connection.executeCommand("exit", null, universalPromptRegex);
-    
-                    // 2. Убираем порт из VLAN роутера
-                    console.log(`🔧 Убираем порт ${deviceSwitchPort} из VLAN роутера ${routerVlanLocal}`);
-                    await connection.executeCommand("vlan", routerVlanLocal, universalPromptRegex);
-                    
-                    for (let cmd of OFF_VLAN_FIX_PORT.commands) {
-                        console.log(`   → ${cmd}`);
-                        if (cmd === "forbidden") {
-                            await connection.executeCommand(cmd, deviceSwitchPort, universalPromptRegex);
-                        } else {
-                            await connection.executeCommand(cmd, deviceSwitchPort, universalPromptRegex);
-                        }
-                        await new Promise(resolve => setTimeout(resolve, 500));
-                    }
-    
-                    console.log(`✅ На одном свитче: порт ${deviceSwitchPort} настроен на VLAN ${deviceVlanLocal} и убран из VLAN ${routerVlanLocal}`);
-    
-                } finally {
-                    await connection.end();
-                }
-            } else {
-                // ✅ ВАРИАНТ 2: УСТРОЙСТВО И РОУТЕР НА РАЗНЫХ СВИТЧАХ
-                console.log(`🔧 Устройство и роутер на разных свитчах, выполняем операции последовательно`);
-                
-                // ✅ ШАГ 1: СНАЧАЛА НАСТРАИВАЕМ СВИЧ УСТРОЙСТВА
-                if (switchBaseUrlDevice) {
-                    console.log(`🔧 Настраиваем свич устройства: ${switchBaseUrlDevice}`);
-                    const connectionDevice = new TelnetConnection(switchBaseUrlDevice, process.env.SWITCH_LOGIN, process.env.SWITCH_PASSWORD);
-                    await connectionDevice.connect();
-    
-                    try {
-                        await connectionDevice.executeCommand('configure', null, universalPromptRegex);
-                        
-                        // Настраиваем порт устройства на его собственный VLAN
-                        console.log(`🔧 Настраиваем порт ${deviceSwitchPort} на VLAN устройства ${deviceVlanLocal}`);
-                        
-                        for (let cmd of ON_PVID.commands) {
-                            console.log(`   → ${cmd}`);
-                            if (cmd === "interface port-channel") {
-                                await connectionDevice.executeCommand(cmd, deviceSwitchPort, universalPromptRegex);
-                            } else if (cmd === "pvid") {
-                                console.log(`🔧 PVID на порту: ${deviceVlanLocal}`);
-                                await connectionDevice.executeCommand(cmd, deviceVlanLocal, universalPromptRegex);
-                            } else {
-                                await connectionDevice.executeCommand(cmd, null, universalPromptRegex);
-                            }
-                            await new Promise(resolve => setTimeout(resolve, 500));
-                        }
-    
-                        console.log(`✅ Порт ${deviceSwitchPort} настроен на VLAN устройства ${deviceVlanLocal}`);
-    
-                    } finally {
-                        await connectionDevice.end();
-                    }
-                }
-    
-                // ✅ ШАГ 2: ПОТОМ НАСТРАИВАЕМ СВИЧ РОУТЕРА
-                if (switchBaseUrlRouter) {
-                    console.log(`🔧 Настраиваем свич роутера: ${switchBaseUrlRouter}`);
-                    const connectionRouter = new TelnetConnection(switchBaseUrlRouter, process.env.SWITCH_LOGIN, process.env.SWITCH_PASSWORD);
-                    await connectionRouter.connect();
-    
-                    try {
-                        // Убираем порт устройства из VLAN роутера
-                        console.log(`🔧 Убираем порт ${deviceSwitchPort} из VLAN роутера ${routerVlanLocal}`);
-                        
-                        // Входим в режим vlan
-                        await connectionRouter.executeCommand("vlan", routerVlanLocal, universalPromptRegex);
-                        
-                        for (let cmd of OFF_VLAN_FIX_PORT.commands) {
-                            console.log(`   → ${cmd}`);
-                            if (cmd === "forbidden") {
-                                await connectionRouter.executeCommand(cmd, deviceSwitchPort, universalPromptRegex);
-                            } else {
-                                await connectionRouter.executeCommand(cmd, deviceSwitchPort, universalPromptRegex);
-                            }
-                            await new Promise(resolve => setTimeout(resolve, 500));
-                        }
-    
-                        await connectionRouter.executeCommand("exit", null, universalPromptRegex);
-    
-                        console.log(`✅ Порт ${deviceSwitchPort} убран из VLAN роутера ${routerVlanLocal}`);
-    
-                    } finally {
-                        await connectionRouter.end();
-                    }
-                }
-            }
-    
-            // Ждем применения конфигурации
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            console.log(`✅ Перенастройка свича завершена для отключения экстендера`);
-    
-        } catch (error) {
-            console.error(`❌ Ошибка перенастройки свича:`, error);
-            throw error;
+        const device = getDeviceById(deviceId);
+        if (!device) {
+            throw new Error(`Устройство ${deviceId} не найдено`);
         }
+        const router = getParamRouter(routerId);
+        if (!router) {
+            throw new Error(`Роутер ${routerId} недоступен или не найден`);
+        }
+        console.log(`🔧 Перенастройка свича для отключения экстендера ${deviceId} от роутера ${routerId}`);
+        await detachSwitchPort(device, router);
     }
     static async verifyDeviceAvailability(deviceId, maxAttempts = 20, delay = 15000, deviceUrl = null) {
         const device = getDeviceById(deviceId);

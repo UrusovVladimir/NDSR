@@ -716,17 +716,17 @@ App.vue
    0. `releaseFromController`: экстендер в `show/mws/member` роутера → `no mws member <mac>` + `system configuration save` (пароль роутера — `resolveRouterPassword`). Участник MWS отвечает на смену режима `system mode: execute blocked in MWS member mode` (HTTP 200!);
    1. команда смены режима на самом экстендере — ответ проверяется (`assertRciOk`): «blocked in MWS member mode» — повтор каждые 5 с до ~1 мин (экстендер выходит из MWS не сразу), дальше ошибка **до** переключения свича и пробросов (раньше отказ считался успехом: ребут, свич, а устройство оставалось extender);
    2. 15 с ожидания;
-   3. `reconfigureSwitchWithLocalVlan` — коммутатор;
+   3. `reconfigureSwitchWithLocalVlan` → `detachSwitchPort` (`actions/switchDetach.js`) — коммутатор: команды с ожиданием ответа, затем проверка — PVID порта свой и порта нет в `show vlan <vlanLocal роутера>`; до 3 попыток, не подтвердилось — ошибка, отключение не считается выполненным;
    4. `removeIptablesRulesOnly` → `removePortForwarding` — NAT и `mwsLinks`;
    5. проверка доступности: до 20 попыток × 15 с.
 3. 30 с + ожидание загрузки; итоговый режим `router` (или `extender` при AP-переключателе).
 
-> Если шаг 2.1 падает (экстендер недоступен, пароль не подошёл), шаги 2.3–2.4 **не выполняются**: коммутатор и NAT остаются в состоянии «подключено». Таймаут на 2.1 `disconnectAndChangeToRouter` считает «устройство перезагружается» и возвращает успех с `warning`. Ручное отключение в этом случае надо повторить; ночной сброс и factory reset этот случай обходят (`releaseLinkInfrastructure`).
+> Если шаг 2.1 падает (экстендер недоступен, пароль не подошёл), шаги 2.3–2.4 **не выполняются**: коммутатор и NAT остаются в состоянии «подключено». При таймауте на 2.1 `disconnectAndChangeToRouter` сам выполняет 2.3–2.4: вышло — успех с `warning` («устройство перезагружается»), нет — ошибка (раньше был успех, а порт оставался в VLAN роутера и сети двух роутеров соединялись). При остальных ошибках ручное отключение в этом случае надо повторить; ночной сброс и factory reset этот случай обходят (`releaseLinkInfrastructure`).
 
 **`device:mwsConnected`** (AP с аппаратным переключателем):
 
 - connect: `requireLinkAccess` → пароль роутера → `connectToMws` (VLAN) → `currentModes = extender_connect` → `MWSConnectionManager.setupMWSConnection` (пробросы, `mwsLinks`).
-- disconnect: `connectToMws` disconnect (VLAN обратно + **power-cycle** через Jerome) → `linkService.finishApDisconnect`: снятие пробросов (`removeMWSConnection`) → ожидание загрузки (до 60 с) → режим.
+- disconnect: `connectToMws` disconnect (VLAN обратно с проверкой — `detachSwitchPort`, + **power-cycle** через Jerome) → `linkService.finishApDisconnect`: снятие пробросов (`removeMWSConnection`) → ожидание загрузки (до 60 с) → режим.
 - Ошибка пробросов после того, как коммутатор уже перенастроен, режим **не** откатывает, но ack уходит `{status:'error'}` и прогресс `error`. При disconnect запись `mwsLinks` остаётся — повторный disconnect дочистит правила.
 
 **Что создаёт подключение и что его снимает:**
