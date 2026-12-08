@@ -13,6 +13,7 @@ import {
 } from "./mwsRci.js";
 import axios from "axios";
 import { connectToMws } from "./connectToMws.js"; 
+import { SwitchDetachError } from "./switchDetach.js";
 import { SSHManager } from "./sshManager.js";
 import { DockerManager } from "../utils/dockerManager.js";
 import { getSSHConfig } from "../utils/hostConfig.js";
@@ -1110,7 +1111,21 @@ export const disconnectAndChangeToRouter = async (deviceId, routerId, password, 
         // TODO этап 2: распознавание «нормального ребута» по тексту ошибки — хрупко.
         // Проверять коды ошибок (ETIMEDOUT/ECONNRESET) и факт, что fullDisconnect
         // успел отработать, а не падение на сетевом шаге
-        if (error.message.includes('timeout') || error.message.includes('slow to respond')) {
+        const deviceSlow = !(error instanceof SwitchDetachError) &&
+            (error.message.includes('timeout') || error.message.includes('slow to respond'));
+        if (deviceSlow) {
+            // fullDisconnect мог оборваться ДО свича и пробросов: раньше это
+            // считалось успехом, а порт оставался в VLAN роутера. Снимаем их
+            // здесь (повтор безвреден); не вышло — отключения не было.
+            try {
+                await DisconnectManager.reconfigureSwitchWithLocalVlan(deviceId, routerId);
+                await DisconnectManager.removeIptablesRulesOnly(deviceId, routerId);
+            } catch (cleanupError) {
+                return {
+                    success: false,
+                    message: `Ошибка при отключении: ${error.message}; ${cleanupError.message}`
+                };
+            }
             console.log(`⚠️ Устройство перезагружается, это нормально`);
             return { 
                 success: true, 
