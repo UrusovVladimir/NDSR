@@ -11,9 +11,25 @@ PING_TIMEOUT=0.5  # Уменьшили с 1 до 0.5 секунды
 MAX_DHCP_RESTARTS=2
 
 # ДОБАВЛЕНО: Статический адрес на случай если DHCP не сработает
-STATIC_IP="192.168.1.254"
+# Последний октет свой у каждого контейнера: 200 + октет eth0 (в сети стенда
+# он не повторяется), вне пула DHCP Keenetic (.33–.152). Раньше у всех был
+# .254: стоило сетям двух роутеров соединиться (экстендер, кабель, Wi-Fi), и
+# роутер видел один адрес у двух MAC — «network conflict» в логе каждую секунду.
+# Октет больше 53 или eth0 без адреса — прежний .254.
+LEGACY_OCTET=254
+static_octet() {
+    local o
+    o=$(ip -4 -o addr show dev eth0 2>/dev/null | awk '{ split($4, a, "/"); n = split(a[1], b, "."); print b[n]; exit }')
+    if [[ "$o" =~ ^[0-9]+$ ]] && [ "$o" -ge 1 ] && [ "$o" -le 53 ]; then
+        echo $((200 + o))
+    else
+        echo "$LEGACY_OCTET"
+    fi
+}
+STATIC_OCTET=$(static_octet)
+STATIC_IP="192.168.1.$STATIC_OCTET"
 STATIC_NETMASK="24"
-STATIC_CIDR="192.168.1.254/24"
+STATIC_CIDR="$STATIC_IP/24"
 PRIMARY_GATEWAY="192.168.1.3"
 
 # ДОБАВЛЕНО: Флаг быстрой проверки 192.168.1.3
@@ -57,7 +73,7 @@ detect_interface() {
     if [ -n "$WEB_PORT" ]; then
         preferred_interface=$(echo "$names" | grep -vxE "lo|eth0" | head -1)
     else
-        preferred_interface=$(echo "$names" | grep -oE "^(kn|nc)([0-9]+|[0-9]+_[0-9]+)" | head -1)
+        preferred_interface=$(echo "$names" | grep -oE "^(kn|nc|nap)([0-9]+|[0-9]+_[0-9]+)" | head -1)
     fi
     
     if [ -n "$preferred_interface" ]; then
@@ -66,6 +82,15 @@ detect_interface() {
     fi
     
     return 1
+}
+
+# dhclient: каждый успешный запуск уходит в фон демоном, а pid-файл помнит
+# только последний — демоны копились (на 78 до 144 в одном контейнере), и
+# каждый при истечении аренды снимал адреса. Перед новым запуском — убрать
+# все (SIGTERM: dhclient выходит без release, адрес остаётся).
+stop_dhclients() {
+    pkill -x dhclient 2>/dev/null && sleep 0.3
+    return 0
 }
 
 # Ускоренная проверка шлюза
@@ -90,11 +115,9 @@ check_primary_gateway_fast() {
 assign_static_ip() {
     log "НАЗНАЧЕНИЕ СТАТИЧЕСКОГО IP: $STATIC_CIDR на интерфейс $MODEL_NAME"
     
-    # Сначала удаляем все существующие адреса
-    ip addr flush dev "$MODEL_NAME" 2>/dev/null
-    
-    # Добавляем статический адрес
-    if ip addr add "$STATIC_CIDR" dev "$MODEL_NAME"; then
+    # Адреса не сбрасываем: среди них постоянный алиас (ensure_static_alias),
+    # раньше здесь был flush и доступ к роутеру пропадал на время рестарта DHCP
+    if ensure_static_alias; then
         log "Статический IP $STATIC_CIDR успешно назначен"
         
         # Поднимаем интерфейс
@@ -244,20 +267,18 @@ restart_dhcp_client() {
         kill -9 $release_pid 2>/dev/null
     fi
     
-    # Убедимся что интерфейс down/up для очистки
-    ip link set "$MODEL_NAME" down
-    sleep 0.5  # Уменьшили с 1 до 0.5
-    ip link set "$MODEL_NAME" up
-    sleep 0.5  # Уменьшили с 1 до 0.5
+    # Без down/up интерфейса: он снимал маршруты, в т.ч. до алиаса
+    ip link set "$MODEL_NAME" up 2>/dev/null
     
     # Запрашиваем новый адрес с таймаутом
+    stop_dhclients
     timeout 5 dhclient "$MODEL_NAME" 2>/dev/null &  # Уменьшили таймаут с 10 до 5
     local acquire_pid=$!
     
-    # Ждем получения адреса (укороченное ожидание)
+    # Ждем получения адреса от DHCP (алиас не в счёт)
     local wait_count=0
     while [ $wait_count -lt 5 ]; do  # Уменьшили с 10 до 5
-        if get_interface_ip >/dev/null; then
+        if [ -n "$(get_dhcp_ip)" ]; then
             break
         fi
         sleep 1
@@ -269,8 +290,9 @@ restart_dhcp_client() {
         wait $acquire_pid 2>/dev/null
     fi
     
-    # Проверяем результат
-    local new_ip=$(get_interface_ip)
+    # Проверяем результат (default — из аренды, старый мог остаться)
+    sync_lease_gateway
+    local new_ip=$(get_dhcp_ip)
     local new_gw=$(get_gateway)
     
     if [ -n "$new_ip" ] && [ -n "$new_gw" ]; then
@@ -306,15 +328,19 @@ quick_route_recovery() {
     local current_gw=$1
     local interface_ip=$2
     
-    # Если есть IP но нет шлюза в таблице маршрутизации
+    # Если есть IP но нет шлюза в таблице маршрутизации — 192.168.1.3, потом
+    # 192.168.1.1 (раньше только .3: контейнер с default через eth0, который
+    # скрипт удаляет при старте, ~30 с ждал рестарта DHCP)
     if [ -n "$interface_ip" ] && [ -z "$current_gw" ]; then
-        # СНАЧАЛА проверяем 192.168.1.3
-        if check_primary_gateway_fast; then
-            log "БЫСТРОЕ ВОССТАНОВЛЕНИЕ: 192.168.1.3 доступен, настраиваем маршрут"
-            if ensure_default_route "192.168.1.3" "$current_gw"; then
-                return 0  # Успешно восстановили
+        local gw
+        for gw in "${BACKUP_GATEWAYS[@]}"; do
+            if check_gateway "$gw"; then
+                log "БЫСТРОЕ ВОССТАНОВЛЕНИЕ: $gw доступен, настраиваем маршрут"
+                if ensure_default_route "$gw" "$current_gw"; then
+                    return 0  # Успешно восстановили
+                fi
             fi
-        fi
+        done
     fi
     
     return 1
@@ -526,9 +552,11 @@ apply_router_override() {
     fi
     # Адрес контейнера в подсети роутера (DHCP у роутера может быть выключен)
     if ! ip -4 -o addr show dev "$MODEL_NAME" 2>/dev/null | awk -v n="$net." '{ if (index($4, n) == 1) f = 1 } END { exit !f }'; then
-        if ip addr add "${net}.254/${prefix}" dev "$MODEL_NAME" 2>/dev/null; then
-            OVERRIDE_HOST_ADDR="${net}.254/${prefix}"
-            log "Контейнеру назначен ${net}.254/${prefix} в подсети роутера"
+        local host="${net}.${STATIC_OCTET}"
+        [ "$host" = "$rip" ] && host="${net}.${LEGACY_OCTET}"
+        if ip addr add "${host}/${prefix}" dev "$MODEL_NAME" $(alias_label_args) 2>/dev/null; then
+            OVERRIDE_HOST_ADDR="${host}/${prefix}"
+            log "Контейнеру назначен ${host}/${prefix} в подсети роутера"
         fi
     fi
     if [ "$CURRENT_ACTIVE_GW" != "$rip" ] || ! iptables_rule_exists "$rip" "$PORT"; then
@@ -546,8 +574,101 @@ get_gateway() {
     ip route | grep "^default via" | grep -v " dev eth0" | awk '{print $3}' | head -1
 }
 
+# ---- Шлюз из аренды DHCP ----
+# Роутеру сменили подсеть (192.168.1.1 → 192.168.5.1): dhclient получает
+# 192.168.5.x и в BOUND делает «ip route add default via 192.168.5.1» — но
+# старый default via 192.168.1.1 жив (подсеть 192.168.1.0/24 держит алиас
+# .254, обычно маршрут ушёл бы вместе с адресом), add падает «File exists».
+# Шлюз остаётся недоступным 1.1, DNAT на новый адрес роутера не ставится.
+# Поэтому default сверяется с option routers из аренды текущего адреса.
+LEASE_FILE=/var/lib/dhcp/dhclient.leases
+
+# Роутер из последней аренды интерфейса с адресом $1
+lease_router() {
+    local ip="$1"
+    [ -n "$ip" ] && [ -r "$LEASE_FILE" ] || return 1
+    awk -v ifc="$MODEL_NAME" -v ip="$ip" '
+        /^lease/ { i = ""; a = ""; r = "" }
+        /^[ \t]*interface / { i = $2; gsub(/[";]/, "", i) }
+        /^[ \t]*fixed-address / { a = $2; gsub(/;/, "", a) }
+        /^[ \t]*option routers / { r = $3; gsub(/[;,]/, "", r) }
+        /^}/ { if (i == ifc && a == ip && r != "") last = r }
+        END { if (last == "") exit 1; print last }' "$LEASE_FILE"
+}
+
+sync_lease_gateway() {
+    local ip rtr gw
+    ip=$(get_dhcp_ip)
+    [ -n "$ip" ] || return 0
+    rtr=$(lease_router "$ip") || return 0
+    gw=$(get_gateway)
+    [ "$gw" = "$rtr" ] && return 0
+    # 192.168.1.3 (AP) выбран намеренно быстрой проверкой — не спорим
+    [ "$gw" = "$PRIMARY_GATEWAY" ] && check_primary_gateway_fast && return 0
+    if ip route replace default via "$rtr" dev "$MODEL_NAME" 2>/dev/null; then
+        log "Шлюз из аренды DHCP: ${gw:-нет} → $rtr"
+    fi
+    return 0
+}
+
+# ---- Постоянный адрес 192.168.1.2xx (алиас) ----
+# Адрес контейнера в LAN роутера по умолчанию, через него портал ходит в веб
+# роутера и когда у роутера выключен DHCP. Раньше он ставился только как
+# fallback после неудачного DHCP — с flush всех адресов, а dhclient-script
+# (PREINIT/EXPIRE/FAIL/RELEASE: ip addr flush label <iface>) снимал его при
+# каждом запуске dhclient и истечении аренды: доступ пропадал на секунды.
+# Теперь он висит всегда, с меткой <iface>:n — dhclient-script её не трогает
+# (он чистит метки <iface> и <iface>:0). Адрес от DHCP живёт рядом.
+# promote_secondaries: при удалении основного адреса подсети (аренда DHCP
+# истекла) вторичные не удаляются вместе с ним. /proc/sys доступен на запись
+# в privileged-контейнере; без него — ensure_static_alias в каждом цикле
+# вернёт адрес через секунду.
+alias_label_args() {
+    local label="${MODEL_NAME}:n"
+    [ ${#label} -le 15 ] && echo "label $label"
+}
+
+ensure_static_alias() {
+    ip link set "$MODEL_NAME" up 2>/dev/null
+    if ip -4 -o addr show dev "$MODEL_NAME" 2>/dev/null | grep -q "inet ${STATIC_IP}/"; then
+        return 0
+    fi
+    if ip addr add "$STATIC_CIDR" dev "$MODEL_NAME" $(alias_label_args) 2>/dev/null; then
+        log "Алиас $STATIC_CIDR назначен на $MODEL_NAME"
+        return 0
+    fi
+    log "ОШИБКА: Не удалось назначить алиас $STATIC_CIDR"
+    return 1
+}
+
+# Общий 192.168.1.254 больше не нужен: остаётся от прежней версии скрипта или
+# от временного DHCP портала (dhcp-helper выдаёт .254). Снимаем только после
+# того, как свой алиас уже стоит, — доступ к роутеру не прерывается.
+drop_legacy_alias() {
+    local legacy="192.168.1.$LEGACY_OCTET"
+    [ "$STATIC_IP" = "$legacy" ] && return 0
+    ip -4 -o addr show dev "$MODEL_NAME" 2>/dev/null | grep -q "inet ${legacy}/" || return 0
+    if ip addr del "${legacy}/24" dev "$MODEL_NAME" 2>/dev/null; then
+        log "Общий адрес $legacy снят с $MODEL_NAME (свой — $STATIC_IP)"
+        # default мог уйти вместе с адресом
+        ip route | grep -q "^default via " || quick_route_recovery "" "$STATIC_IP" || true
+    fi
+    return 0
+}
+
+# Адрес от DHCP (не алиас и не адрес подсети, заданной порталом)
+get_dhcp_ip() {
+    ip -4 -o addr show dev "$MODEL_NAME" 2>/dev/null | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | \
+        grep -vxF -e "$STATIC_IP" -e "${OVERRIDE_HOST_ADDR%%/*}" | head -1
+}
+
+# Адрес интерфейса: от DHCP, иначе алиас
 get_interface_ip() {
-    ip -4 addr show "$MODEL_NAME" 2>/dev/null | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | head -1
+    local ip
+    ip=$(get_dhcp_ip)
+    [ -z "$ip" ] && ip -4 -o addr show dev "$MODEL_NAME" 2>/dev/null | grep -q "inet ${STATIC_IP}/" && ip="$STATIC_IP"
+    echo "$ip"
+    return 0
 }
 
 # Инициализация
@@ -564,7 +685,7 @@ if [ -n "$WEB_PORT" ]; then
     PORT="$WEB_PORT"
     log "Порт из WEB_PORT: $PORT"
 else
-    PORT=$(echo "$MODEL_NAME" | sed 's/^kn//;s/^nc//' | cut -d_ -f1)
+    PORT=$(echo "$MODEL_NAME" | sed 's/^kn//;s/^nc//;s/^nap//' | cut -d_ -f1)
 fi
 
 # Сохраняем оригинальный порт для логирования
@@ -637,20 +758,38 @@ if clean_iptables_rules "$PORT"; then
     log "Правила для порта $PORT очищены при запуске"
 fi
 
-# Проверяем, есть ли уже IP адрес на интерфейсе
-INITIAL_IP=$(get_interface_ip)
+for _f in all default "$MODEL_NAME"; do
+    { echo 1 > "/proc/sys/net/ipv4/conf/$_f/promote_secondaries"; } 2>/dev/null || true
+done
+if [ "$(cat "/proc/sys/net/ipv4/conf/$MODEL_NAME/promote_secondaries" 2>/dev/null)" = 1 ]; then
+    log "promote_secondaries=1 на $MODEL_NAME"
+else
+    log "promote_secondaries не выставлен (/proc/sys только для чтения) — алиас вернёт основной цикл"
+fi
+ensure_static_alias && drop_legacy_alias || true
+
+# Накопившиеся демоны dhclient (старый скрипт) — оставить один
+if [ "$(pgrep -cx dhclient)" -gt 1 ]; then
+    log "dhclient запущен $(pgrep -cx dhclient) раз — перезапуск одним процессом"
+    stop_dhclients
+    timeout 10 dhclient "$MODEL_NAME" 2>/dev/null || true
+fi
+
+# Проверяем, есть ли уже IP адрес на интерфейсе (от DHCP)
+INITIAL_IP=$(get_dhcp_ip)
 if [ -z "$INITIAL_IP" ]; then
     log "На интерфейсе нет IP адреса - пробуем получить через DHCP"
     # Запускаем DHCP один раз при старте
+    stop_dhclients
     timeout 10 dhclient "$MODEL_NAME" 2>/dev/null || true
     sleep 2
     INITIAL_IP=$(get_interface_ip)
     
     if [ -z "$INITIAL_IP" ]; then
-        log "DHCP не дал IP - назначаем статический $STATIC_CIDR"
-        assign_static_ip
-        INITIAL_IP=$(get_interface_ip)
+        log "DHCP не дал IP - работаем на $STATIC_CIDR"
+        assign_static_ip || true
     fi
+    INITIAL_IP=$(get_interface_ip)
 fi
 
 log "Начальный IP: ${INITIAL_IP:-нет}"
@@ -674,6 +813,10 @@ CURRENT_ACTIVE_GW=""
 while true; do
     CURRENT_TIME=$(date +%s)
 
+    # Алиас — всегда (его могли снять dhclient или удаление
+    # основного адреса подсети без promote_secondaries)
+    ensure_static_alias && drop_legacy_alias
+
     # Адрес роутера задан порталом — только он, остальная логика не спорит
     if ROUTER_OVERRIDE=$(read_router_override); then
         apply_router_override "$ROUTER_OVERRIDE"
@@ -689,11 +832,14 @@ while true; do
         clean_iptables_rules "$PORT"
         CURRENT_ACTIVE_GW=""
         IPTABLES_CONFIGURED=false
+        stop_dhclients
         timeout 10 dhclient "$MODEL_NAME" 2>/dev/null || true
+        sync_lease_gateway
     fi
     
     # БЫСТРАЯ проверка 192.168.1.3 каждые 2 секунды
     if [ $((CURRENT_TIME - LAST_FAST_CHECK)) -ge 2 ]; then
+        sync_lease_gateway
         DEFAULT_GW=$(get_gateway)
         INTERFACE_IP=$(get_interface_ip)
         
