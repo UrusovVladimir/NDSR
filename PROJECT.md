@@ -210,6 +210,8 @@ ndsr-deploy/
 
 Пользователь для HTTP и для socket.io определяется одинаково — `src/auth/identity.js` (режим `ip`: `src/utils/clientIp.js`, `TRUST_PROXY_HEADERS` → `X-Real-IP` от nginx). Метаданные загрузок — `src/state/uploadsMeta.js`, файл `UPLOADS_META_PATH` (по умолчанию `uploads_meta.json` рядом с `devices.json`, на стендах это каталог состояния), не в `UPLOAD_DIR`: тот отдаётся по TFTP и показывается списком. Записи файлов, убранных из каталога мимо портала, удаляются при показе списка. Файловый менеджер показывает имя загрузившего по `users.json` (`getUserName`), для неизвестных — «—».
 
+**`/api/v1` — REST API для тестовых приложений** (только `feature/portal-auth`, стенд 196): бронь, режим, подключение к роутеру и отключение, долгие операции — задачами (`202` + `GET /api/v1/jobs/:id?wait=`). Вход — токен `Authorization: Bearer ndsr_…` (файл `API_TOKENS_PATH`, хэши; `scripts/api-token.mjs`), пользователь `api:<имя>`; в NPM путь `/api/v1/` идёт мимо Authentik. Подключён в `server.js` до проверки пользователя портала. Операции — те же функции, что у сокет-обработчиков (`services/modeOps.js`, `services/bookingOps.js`). Описание, выкатка и перенос патчем на NDSRv2 — `docs/api/README.md`.
+
 Всё остальное идёт через socket.io (раздел 6).
 
 ### 4.4 Модули: кто за что
@@ -286,6 +288,9 @@ ndsr-deploy/
 - `wanService.js` — `getWanTypesSnapshot()`: текущие WAN-типы всех устройств (из `state/wan.js`, fallback — `device.currentWanType`). Нужен `sendInitData` и `device:getAllWanTypes`.
 - `initData.js` — `sendInitData` (начальный пакет клиенту) и `sync*ToClient`.
 - `bookingService.js` → `requireLinkAccess(socket, extenderId, routerId, {disconnect})` — права на операции со связкой экстендер→роутер: экстендер всегда в своей брони; подключение — роутер в своей брони; отключение — роутер свободен или в своей брони, но не в чужой.
+- `modeOps.js` — смена режима (`changeMode`), MWS-подключение коммутатором (`mwsConnection`), режим с устройства (`detectMode`) без сокета: `actor = { userId }`, отказ до изменений — `OpRefused` (code/status). Вызывают `socket/handlers/mode.js` и REST API (`src/api/v1`, `docs/api/README.md`).
+- `linkVerify.js` — фактическое состояние подключения к роутеру (порт коммутатора, MWS, пробросы, веб, режим), только чтение; им REST API подтверждает результат `connect`/`disconnect`.
+- `bookingOps.js` — `bookDevice` / `extendBooking` / `releaseBooking` (ядро `device:book/extend/release`, отказ — `BookingError`); вызывают `socket/handlers/booking.js` и REST API.
 - `linkService.js` — отключение экстендера от роутера без сокета (8.5):
   - `getActiveLink(id)` — `{routerId}`, если в `currentModes` записан `extender_connect`;
   - `releaseLinkInfrastructure(id, routerId)` — откат коммутатора и NAT без участия самого экстендера;
@@ -1127,6 +1132,7 @@ ping -c2 10.10.31.11; nc -vz 10.10.31.11 3389
 | Логи | `LOG_DIR` (пусто — только stdout), `LOG_MAX_SIZE_MB`, `LOG_MAX_FILES` |
 | Клиенты | `TRUST_PROXY_HEADERS`, `VPN_IP_PREFIXES`, `ADMIN_IPS` (8.13) |
 | Контейнеры устройств (8.13) | `DHCP_HELPER_IMAGE` (образ `ndsr-deploy/dhcp-helper`; пусто — временный DHCP недоступен), `DHCP_HELPER_NET` (три октета, по умолчанию `192.168.1`) |
+| REST API (4.3) | `API_TOKENS_PATH` — токены `/api/v1` (sha256; по умолчанию `./api_tokens.json`, на 196 — `/app/state/api_tokens.json`), `docs/api/README.md` |
 | Вход (8.1) | `AUTH_MODE` (`ip`/`proxy`), `AUTH_TRUSTED_PROXIES`, `AUTH_PUBLIC_URL`, `AUTH_ALLOWED_ORIGINS`, `AUTH_ADMIN_GROUP`, `AUTH_ACCOUNT_URL`, `AUTH_DEVICE_WEB_URL`, `AUTH_DEVICE_VNC_URL`, `AUTH_USERS_PATH`, `AUTH_SOCKET_RECHECK_MIN` — `docs/auth/backend.md` |
 | Отладка | `DEBUG_BOOKINGS`, `DEBUG_PASSWORDS`, `DEBUG_WAN` |
 | Оборудование | `MOXA_IPS`, `JEROME_IPS`, `JEROME_PORT`, `VES_IP/PORT/LOGIN/PASSWORD`, `SWITCH_IPs`, `SWITCH_WAN_IPs`, `SWITCH_LOGIN/PASSWORD` |

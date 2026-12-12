@@ -17,3 +17,5 @@ uploads_meta.json
 # копия в образе (/app/devices.json) не читается и только путает при отладке
 devices.json
 users.json
+# Токены REST API (/api/v1) — только хэши, но всё равно не в образ
+api_tokens.json*

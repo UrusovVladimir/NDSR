@@ -8,6 +8,7 @@
 //   3. создаёт/обновляет proxy-хосты:
 //        auth.<домен>           → Authentik (страница входа)
 //        <домен>                → портал: статика фронта, /socket.io/ и /api/ → бэкенд,
+//                                 /api/v1/ → бэкенд без входа Authentik (токен API),
 //                                 /guacamole/ → браузерный RDP бэкенда
 //        <slug>.<домен>         → веб устройства (контейнер:порт)
 //        vnc-<slug>.<домен>     → noVNC устройства (контейнер:6080)
@@ -176,6 +177,8 @@ function desiredHosts(devices) {
     let portal = `${MARK} portal\n${authServer()}client_max_body_size 200m;\n\n`;
     portal += protectedLocation('/socket.io/', be.url, 'proxy_buffering off;');
     portal += protectedLocation('/api/', be.url, 'proxy_request_buffering off;\nproxy_buffering off;');
+    // REST API тестовых приложений: вход токеном, без Authentik (docs/api/README.md)
+    portal += `location /api/v1/ {\n    include ${SNIPPETS}/api_token_location.conf;\n    set $ndsr_up "${be.url}";\n    proxy_pass $ndsr_up;\n}\n`;
     if (gu) portal += protectedLocation('/guacamole/', gu.url, 'proxy_buffering off;');
     portal += protectedLocation('/', fe.url);
     hosts.push({ domain: portalHost, kind: 'portal', forward: fe, blockExploits: true, advanced: portal });

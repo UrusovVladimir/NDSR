@@ -7,6 +7,7 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 bookings.json
+api_tokens.json*
 current_modes.json
 mws_links.json
 vm_attachments.json

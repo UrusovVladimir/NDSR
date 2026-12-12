@@ -10,6 +10,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { identify, isProxyMode, isOriginAllowed, clientAuthInfo } from './src/auth/identity.js';
 import { uploadsMeta } from './src/state/uploadsMeta.js';
+import { createApiV1Router } from './src/api/v1/router.js';
 
 // ✅ Получаем текущую директорию
 const __filename = fileURLToPath(import.meta.url);
@@ -90,6 +91,11 @@ const upload = multer({
 
 // ✅ Создаем Express приложение
 const app = express();
+
+// 🤖 REST API для тестовых приложений (docs/api/README.md). Подключён ДО
+// общего JSON-парсера, CORS и проверки пользователя портала ниже: вход только
+// по токену, на всё под /api/v1 роутер отвечает сам (в т.ч. 404).
+app.use('/api/v1', createApiV1Router());
 
 // ✅ Middleware для парсинга JSON
 app.use(express.json());
