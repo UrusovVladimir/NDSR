@@ -27,7 +27,7 @@ API есть только в ветке `feature/portal-auth` (стенд 196). 
 
 | Стенд | Адрес |
 |---|---|
-| 196 | `https://ndsr-stand.ru/api/v1` |
+| 196 | `https://ndsr-stand.ru:4343/api/v1` |
 | dev | `https://ndsr.localhost:18443/api/v1` (`docs/auth/dev.md`) |
 
 Вход только по токену, в заголовке `Authorization`:
@@ -58,7 +58,7 @@ docker exec -it ndsr-app-back node scripts/api-token.mjs delete autotest-mws
 Проверка токена:
 
 ```bash
-curl -s -H "Authorization: Bearer $NDSR_TOKEN" https://ndsr-stand.ru/api/v1/me
+curl -s -H "Authorization: Bearer $NDSR_TOKEN" https://ndsr-stand.ru:4343/api/v1/me
 # {"name":"autotest-mws","userId":"api:autotest-mws","devices":null}
 ```
 
@@ -297,7 +297,7 @@ curl -s -X POST -H "Authorization: Bearer $T" "$API/devices/4210/disconnect"
 ## Пример сценария
 
 ```bash
-API=https://ndsr-stand.ru/api/v1; T=$NDSR_TOKEN
+API=https://ndsr-stand.ru:4343/api/v1; T=$NDSR_TOKEN
 H=(-H "Authorization: Bearer $T" -H 'Content-Type: application/json')
 
 # 1. бронь экстендера и роутера на час
@@ -372,9 +372,9 @@ curl -s "${H[@]}" -X DELETE $API/devices/2710/booking
 5. **Токен и проверка:**
    ```bash
    docker exec -it ndsr-app-back node scripts/api-token.mjs create smoke
-   curl -s https://ndsr-stand.ru/api/v1/me                                   # 401 unauthorized
-   curl -s -H "Authorization: Bearer <токен>" https://ndsr-stand.ru/api/v1/me  # {"name":"smoke",…}
-   curl -s -o /dev/null -w '%{http_code}\n' https://ndsr-stand.ru/api/files   # 302 — портал по-прежнему за входом
+   curl -s https://ndsr-stand.ru:4343/api/v1/me                                   # 401 unauthorized
+   curl -s -H "Authorization: Bearer <токен>" https://ndsr-stand.ru:4343/api/v1/me  # {"name":"smoke",…}
+   curl -s -o /dev/null -w '%{http_code}\n' https://ndsr-stand.ru:4343/api/files   # 302 — портал по-прежнему за входом
    docker exec -it ndsr-app-back node scripts/api-token.mjs delete smoke
    ```
 
