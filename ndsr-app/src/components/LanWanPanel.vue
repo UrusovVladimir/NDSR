@@ -34,8 +34,12 @@
         </div>
       </div>
       <Message severity="info" :closable="false" class="my-2">
-        The container of {{ plan.upstream.hwId }} is stopped while it is connected: its web interface and VNC
-        are not available through the portal until the link is removed.
+        {{ plan.upstream.hwId }} is switched to relay mode (EULA/DPN accepted if needed) and rebooted, then its
+        container is stopped: its web interface and VNC are not available through the portal until the link is removed.
+      </Message>
+      <Message severity="warn" :closable="false" class="my-2">
+        When the link is removed, {{ plan.upstream.hwId }} is factory reset (in relay mode it cannot be managed
+        through the portal).
       </Message>
       <small class="text-color-secondary block">
         Switch: WAN primary port (WAN 1) of {{ plan.consumer.hwId }} → untagged VLAN {{ plan.upstream.vlan }}, second WAN port off.
