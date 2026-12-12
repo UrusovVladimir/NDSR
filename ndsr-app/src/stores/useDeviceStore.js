@@ -484,6 +484,17 @@ const updateDeviceName = (deviceId, newShortName) => {
       }
     })
 
+    // STP на порту LAN-коммутатора выключен порталом
+    socket.on('device:portStp', (data) => {
+      const deviceIndex = devices.value.findIndex(d => String(d.id) === String(data.deviceId))
+      if (deviceIndex !== -1) {
+        const next = { ...devices.value[deviceIndex] }
+        if (data.stpOff) next.stpOff = true
+        else delete next.stpOff
+        devices.value[deviceIndex] = next
+      }
+    })
+
     socket.on('device:switchPosition', (data) => {
       const deviceIndex = devices.value.findIndex(d => String(d.id) === String(data.deviceId))
       if (deviceIndex !== -1) {
@@ -504,6 +515,7 @@ const updateDeviceName = (deviceId, newShortName) => {
     socket.off('device:passwordUpdated')
     socket.off('device:switchPosition')
     socket.off('device:routerLanIp')
+    socket.off('device:portStp')
   }
 
   

@@ -11,6 +11,7 @@ import { sendOperationProgress } from '../../services/progress.js';
 import { initializeDockerManager } from '../../services/docker.js';
 import { consoleTarget } from '../../services/consoleHub.js';
 import { setRouterLanIp } from '../../services/routerIpService.js';
+import { setPortStp } from '../../services/portStpService.js';
 
 export function register(socket, io) {
   on(socket, 'tftp:getInterfaceIp', async (data, callback) => {
@@ -297,6 +298,17 @@ export function register(socket, io) {
     requireNotRival(deviceId);
     const ip = await setRouterLanIp(deviceId, data?.ip || null, { reason: `manual by ${socket.clientIp}` });
     callback({ success: true, ip });
+  });
+
+  // STP на порту LAN-коммутатора устройства: { deviceId, enabled } —
+  // выключают, когда роутеры объединены в один L2-домен (EoIP в bridge) и
+  // коммутатор блокирует порт, увидев свой BPDU (services/portStpService.js)
+  on(socket, 'device:setPortStp', async (data, callback) => {
+    const deviceId = String(data?.deviceId || '');
+    requireBooking(socket, deviceId);
+    requireNotRival(deviceId);
+    const stpOff = await setPortStp(deviceId, data?.enabled !== false, { reason: `manual by ${socket.userId}` });
+    callback({ success: true, stpOff });
   });
 
   const iPs = process.env.MOXA_IPS

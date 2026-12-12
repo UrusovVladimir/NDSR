@@ -39,6 +39,10 @@ export async function setRouterLanIp(deviceId, ip, { reason = 'manual' } = {}) {
   if (!device) throw new Error(`Device ${deviceId} not found`);
   const value = ip ? String(ip).trim() : null;
   if (value && !isIpv4(value)) throw new Error('Router LAN IP must be an IPv4 address, e.g. 192.168.5.1');
+  // .201–.254 в подсети роутера — адрес самого контейнера: 200 + октет eth0,
+  // у старых образов .254 (changeContainersIp.sh)
+  const last = value ? Number(value.split('.').pop()) : null;
+  if (value && (last === 0 || last >= 201)) throw new Error('Router LAN IP cannot end with .0 or .201–.255 (the portal container takes an address .2xx in the router LAN)');
 
   await writeContainerFile(device, value);
   if ((device.routerLanIp || null) !== value) {
