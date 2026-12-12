@@ -168,11 +168,6 @@
                                 @click.stop="copyToClipboard(data.devicePassword, 'Device Password')"
                                 v-tooltip="'Copy access password'"></i>
                             </div>
-                            <div v-if="data.routerLanIp && !isRival(data)" class="common-device-hwid">
-                                Router LAN IP: <b>{{ data.routerLanIp }}</b>
-                                <i class="pi pi-pencil details-inline" @click.stop="openRouterIpDialog(data)"
-                                   v-tooltip="'Set in the portal (the container uses it instead of DHCP). Click to change or return to auto'"></i>
-                            </div>
                             <div v-else class="common-device-hwid">
                                 Device Password: <b>{{ getDeviceDisplayPassword(data) }}</b>
                                 <i v-if="canCopyDevicePassword(data)" 
@@ -188,6 +183,17 @@
                                 v-tooltip="'Change saved password (if it was changed on the device)'"></i>
                             </div>
                             
+                            <div v-if="data.routerLanIp && !isRival(data)" class="common-device-hwid">
+                                Router LAN IP: <b>{{ data.routerLanIp }}</b>
+                                <i class="pi pi-pencil details-inline" @click.stop="openRouterIpDialog(data)"
+                                   v-tooltip="'Set in the portal (the container uses it instead of DHCP). Click to change or return to auto'"></i>
+                            </div>
+                            <div v-if="data.stpOff && !isRival(data)" class="common-device-hwid">
+                                Switch port STP: <b>off</b>
+                                <i class="pi pi-pencil details-inline" @click.stop="openStpDialog(data)"
+                                   v-tooltip="'STP is disabled on the device LAN switch port. Click to turn it back on'"></i>
+                            </div>
+
                             <div v-for="vm in vmStore.vmsForDevice(data.id)" :key="vm.id" class="common-device-hwid">
                                 VM: <b>{{ vm.name }}</b>
                                 <span v-if="vm.attachment.ipPending"> (getting IP…)</span>
@@ -831,7 +837,7 @@
             class="responsive-dialog"
         >
             <p class="mt-0 mb-2">
-                Address of <strong>{{ routerIpDevice?.hwId }}</strong> in its LAN. Normally the portal finds it
+                Address of <strong>{{ routerIpDevice?.hwId }}</strong> in its LAN (not .201–.254 — the portal container takes one of them). Normally the portal finds it
                 via DHCP (default 192.168.1.1, access points 192.168.1.3). Set it if the router LAN address was
                 changed and DHCP is off — otherwise its web interface is unreachable from the portal.
             </p>
@@ -851,6 +857,35 @@
                         :disabled="routerIpSaving || !routerIpDevice?.routerLanIp" @click="saveRouterIp(null)" />
                     <Button label="Save" icon="pi pi-check" :loading="routerIpSaving"
                         :disabled="!routerIpValid" @click="saveRouterIp(routerIpInput)" />
+                </div>
+            </template>
+        </Dialog>
+
+        <Dialog
+            v-model:visible="showStpDialog"
+            modal
+            :blockScroll="false"
+            header="Switch port STP"
+            :style="{ width: '480px', maxWidth: '92vw' }"
+            class="responsive-dialog"
+        >
+            <p class="mt-0 mb-2">
+                Spanning Tree on the LAN switch port of <strong>{{ stpDevice?.hwId }}</strong>
+                (port {{ stpDevice?.switchPortLan }}). Turn it off when routers are joined into one L2 domain
+                (e.g. EoIP/GRE interfaces added to the bridge): the switch receives its own BPDU back through
+                another router and blocks the port — the device becomes unreachable.
+            </p>
+            <small class="text-color-secondary block">
+                Current: <b>{{ stpDevice?.stpOff ? 'off' : 'on (switch default)' }}</b>. Without STP a real loop
+                between the switch ports is not stopped — do not bridge router ports in the same VLAN.
+                Factory reset of the device turns STP back on.
+            </small>
+            <template #footer>
+                <div class="dialog-footer">
+                    <Button v-if="stpDevice?.stpOff" label="Turn STP on" icon="pi pi-check" :loading="stpSaving"
+                        @click="saveStp(true)" />
+                    <Button v-else label="Turn STP off" icon="pi pi-power-off" severity="warning" :loading="stpSaving"
+                        @click="saveStp(false)" />
                 </div>
             </template>
         </Dialog>
@@ -2331,6 +2366,14 @@ const actionsMenuItems = computed(() => {
             disabled: !isCurrentUserBooking(d),
             command: () => openRouterIpDialog(d)
         })
+        if (d.switchPortLan && !isRival(d)) {
+            network.push({
+                label: d.stpOff ? 'Switch port STP: off…' : 'Switch port STP…',
+                icon: 'pi pi-share-alt',
+                disabled: !isCurrentUserBooking(d),
+                command: () => openStpDialog(d)
+            })
+        }
         if (d.dslPort) {
             network.push({
                 label: isResettingDsl(d) ? 'Resetting DSL…' : 'Reset DSL line',
@@ -2477,6 +2520,32 @@ const saveRouterIp = (ip) => {
             toast.add({ severity: 'success', summary: 'Router LAN IP', detail: `${device.hwId}: ${res.ip || 'auto (DHCP)'}`, life: 4000 })
         } else {
             toast.add({ severity: 'error', summary: 'Router LAN IP failed', detail: res?.error || 'Failed', life: 6000 })
+        }
+    })
+}
+
+// ========== Switch port STP ==========
+// STP на порту LAN-коммутатора устройства (сервер: portStpService)
+const showStpDialog = ref(false)
+const stpDevice = ref(null)
+const stpSaving = ref(false)
+
+const openStpDialog = (device) => {
+    stpDevice.value = device
+    showStpDialog.value = true
+}
+
+const saveStp = (enabled) => {
+    const device = stpDevice.value
+    if (!device) return
+    stpSaving.value = true
+    socket.emit('device:setPortStp', { deviceId: device.id, enabled }, (res) => {
+        stpSaving.value = false
+        if (res?.success) {
+            showStpDialog.value = false
+            toast.add({ severity: 'success', summary: 'Switch port STP', detail: `${device.hwId}: STP ${res.stpOff ? 'off' : 'on'}`, life: 4000 })
+        } else {
+            toast.add({ severity: 'error', summary: 'Switch port STP failed', detail: res?.error || 'Failed', life: 6000 })
         }
     })
 }

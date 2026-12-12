@@ -11,6 +11,7 @@ import { getMwsLink } from '../state/mwsLinks.js';
 import { isRival, isRelay, isApSwitchOn } from '../utils/deviceFlags.js';
 import { dismantleChainOf } from './lanWanService.js';
 import { getRouterLanIp, setRouterLanIp } from './routerIpService.js';
+import { isPortStpOff, setPortStp } from './portStpService.js';
 
 const WAN_OFF = '4094';
 
@@ -99,6 +100,16 @@ async function factoryResetDevice(io, deviceId, { revertRouterId = null } = {}) 
       await setRouterLanIp(deviceId, null, { reason: 'factory reset' });
     } catch (err) {
       console.error(`❌ ${deviceId}: router LAN IP reset: ${err.message}`);
+    }
+  }
+
+  // STP на порту коммутатора выключали под конфигурацию роутера (EoIP в
+  // bridge) — после сброса её нет, включаем обратно
+  if (isPortStpOff(deviceId)) {
+    try {
+      await setPortStp(deviceId, true, { reason: 'factory reset' });
+    } catch (err) {
+      console.error(`❌ ${deviceId}: switch port STP restore: ${err.message}`);
     }
   }
 
