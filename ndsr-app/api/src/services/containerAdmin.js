@@ -17,6 +17,7 @@
 import { devices, getDeviceById } from '../devices.js';
 import { containerNameOf } from '../utils/deviceFlags.js';
 import { initializeDockerManager } from './docker.js';
+import { ensureCfkNetwork } from './cfkNetwork.js';
 
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 const SAFE_PATH = /^\/[A-Za-z0-9_.\/-]{1,255}$/;
@@ -218,6 +219,15 @@ export async function containerAction({ deviceId, action, tempDhcp, by }) {
     if (res.code !== 0) {
       log(`failed: ${output.split('\n').slice(-2).join(' ')}`);
       return { success: false, error: output.split('\n').slice(-1)[0] || 'Command failed', steps };
+    }
+    // Маршруты и iptables контейнера после старта (старый образ CFK сам их
+    // не восстанавливает, services/cfkNetwork.js); сбой — только в лог
+    if (action !== 'stop') {
+      try {
+        await ensureCfkNetwork(run, device, name, log);
+      } catch (err) {
+        log(`network restore failed: ${err.message}`);
+      }
     }
     log('done');
     return { success: true, steps };
