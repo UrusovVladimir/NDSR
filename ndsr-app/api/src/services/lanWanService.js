@@ -25,8 +25,11 @@
 // (docker-net-dhcp) и мог бы занять адрес LTE раньше роутера — на время
 // связи он останавливается, при разборке запускается (без аренды — с
 // временным DHCP, services/containerAdmin.js). До коммутатора relay
-// переводится в режим relay (POST /rci/ system mode relay); в заводском
-// состоянии сначала принимаются EULA/DPN.
+// переводится в режим relay (POST /rci/ system mode relay; в заводском
+// состоянии сначала принимаются EULA/DPN), конфигурация сохраняется и модем
+// перезагружается — режим применяется только после ребута (selected ≠ active).
+// При разборке relay сбрасывается к заводским (кнопка reset): в режиме relay
+// RCI модема порталу недоступен, обратно в extender его не перевести.
 import { getDeviceById } from '../devices.js';
 import { lanWanLinks } from '../state/lanWanLinks.js';
 import { currentModes } from '../state/modes.js';
@@ -41,6 +44,9 @@ import { initializeDockerManager } from './docker.js';
 import { containerNameOf, isRival, isRelay } from '../utils/deviceFlags.js';
 import { containerAction } from './containerAdmin.js';
 import { getRouterLanIp, setRouterLanIp } from './routerIpService.js';
+import { resetConfig } from '../actions/resetConfig.js';
+import { clearDevicePassword } from './bookingService.js';
+import { clearFirmwareCache } from './statusService.js';
 
 const WAN_OFF = '4094';
 const MASK_24 = '255.255.255.0';
@@ -283,8 +289,13 @@ export async function applyLanWan(io, owner, consumerId, upstreamId, lan = { mod
   const { consumer, upstream, relay } = validate(owner, consumerId, upstreamId);
   const id = String(consumer.id);
 
-  // Перепривязка к другому роутеру — сначала снять прежнюю связь
-  if (getLanWanLink(id)) await teardownLink(io, id, { reason: 'relinked' });
+  // Перепривязка к другому роутеру — сначала снять прежнюю связь. К тому же
+  // relay — ничего не делаем: разборка сбросила бы модем к заводским
+  const prev = getLanWanLink(id);
+  if (prev && relay && String(prev.upstreamId) === String(upstream.id)) {
+    return { link: buildLanWanPayload().find(l => l.consumerId === id) };
+  }
+  if (prev) await teardownLink(io, id, { reason: 'relinked' });
   if (relay) return applyRelayWan(io, owner, consumer, upstream);
 
   const [lanC, lanU] = await Promise.all([readLan(id, owner), readLan(upstream.id, owner)]);
@@ -370,9 +381,23 @@ async function startRelayContainer(relay) {
 
 // Режим relay на самом модеме — до остановки его контейнера (портал ходит к
 // relay через контейнер) и до коммутатора. Заводское состояние (EULA/DPN не
-// приняты) режим не меняет — принимаем и повторяем.
+// приняты) режим не меняет — принимаем и повторяем. Смена режима вступает в
+// силу после ребута: save → reboot (ответ на reboot может не прийти). Уже
+// активный relay (active = relay) не трогаем.
+const modeOf = (res) => res?.mode && typeof res.mode === 'object' ? res.mode : (res || {});
+
 async function ensureRelayMode(relay, owner) {
   const password = await devicePassword(relay.id, owner);
+  try {
+    const { active, selected } = modeOf(await rci(relay, password, '/rci/show/system/mode'));
+    if (active === 'relay') {
+      console.log(`📡 ${relay.hwId}: already in relay mode`);
+      return;
+    }
+    console.log(`📡 ${relay.hwId}: system mode active=${active ?? '?'}, selected=${selected ?? '?'}`);
+  } catch (err) {
+    console.warn(`⚠️ ${relay.hwId}: cannot read system mode (${err.message}) — setting relay anyway`);
+  }
   const setMode = async () => assertRciOk(
     await rci(relay, password, '/rci/', 'POST', [{ system: { mode: { mode: 'relay' } } }]),
     `${relay.hwId}: system mode relay`);
@@ -386,7 +411,27 @@ async function ensureRelayMode(relay, owner) {
   }
   assertRciOk(await rci(relay, password, '/rci/', 'POST', [{ system: { configuration: { save: true } } }]),
     `${relay.hwId}: configuration save`);
-  console.log(`📡 ${relay.hwId}: system mode relay`);
+  await new Promise(r => setTimeout(r, 2000));
+  try {
+    await rci(relay, password, '/rci/system/reboot', 'POST', {});
+  } catch (err) {
+    // Модем уходит в ребут и может оборвать соединение — это не ошибка
+    console.warn(`⚠️ ${relay.hwId}: reboot request: ${err.message} (device is probably rebooting)`);
+  }
+  console.log(`📡 ${relay.hwId}: system mode relay saved, rebooting to apply`);
+}
+
+// Relay после связи — к заводским: в режиме relay его RCI недоступен.
+// Пароль и кэш прошивки сбрасываются, режим на фронте — extender (заводской).
+async function resetRelay(io, relay) {
+  await resetConfig(relay.id);
+  clearDevicePassword(relay.id, 'relay WAN dismantled (factory reset)');
+  clearFirmwareCache(relay.id);
+  currentModes.delete(String(relay.id));
+  io?.emit('device:modeUpdated', {
+    deviceId: relay.id, mode: 'extender', routerId: null, timestamp: Date.now(), source: 'factory_reset'
+  });
+  console.log(`🧹 ${relay.hwId}: factory reset after relay WAN`);
 }
 
 async function applyRelayWan(io, owner, consumer, relay) {
@@ -404,6 +449,8 @@ async function applyRelayWan(io, owner, consumer, relay) {
   } catch (err) {
     console.error(`❌ Relay→WAN ${consumer.hwId} ← ${relay.hwId}: switch failed: ${err.message} — rolling back`);
     try { await applyWanChange(io, id, WAN_OFF); } catch (e) { console.error(`❌ WAN off failed: ${e.message}`); }
+    // Модем уже в режиме relay — вернуть его можно только сбросом
+    try { await resetRelay(io, relay); } catch (e) { console.error(`❌ ${relay.hwId}: factory reset: ${e.message}`); }
     try { await startRelayContainer(relay); } catch (e) { console.error(`❌ ${e.message}`); }
     throw new Error(`WAN switch configuration failed: ${err.message}`);
   }
@@ -422,8 +469,9 @@ async function applyRelayWan(io, owner, consumer, relay) {
 }
 
 // Одна связь: WAN потребителя выкл., подсеть назад (если роутер не сбрасывают);
-// relay — его контейнер снова запускается
-export async function teardownLink(io, consumerId, { reason = 'manual', restoreLan = true } = {}) {
+// relay — сбрасывается к заводским (если его не сбрасывает сам вызывающий —
+// resetUpstream false) и его контейнер снова запускается
+export async function teardownLink(io, consumerId, { reason = 'manual', restoreLan = true, resetUpstream = true } = {}) {
   const id = String(consumerId);
   const link = getLanWanLink(id);
   if (!link) return { ok: true };
@@ -438,9 +486,16 @@ export async function teardownLink(io, consumerId, { reason = 'manual', restoreL
   }
 
   const upstream = getDeviceById(link.upstreamId);
-  if (link.relay || isRelay(upstream)) {
+  if ((link.relay || isRelay(upstream)) && upstream) {
+    if (resetUpstream) {
+      try {
+        await resetRelay(io, upstream);
+      } catch (err) {
+        errors.push(`relay factory reset: ${err.message}`);
+      }
+    }
     try {
-      if (upstream) await startRelayContainer(upstream);
+      await startRelayContainer(upstream);
     } catch (err) {
       errors.push(`relay container: ${err.message}`);
     }
@@ -483,7 +538,13 @@ export async function dismantleChainOf(io, deviceId, { reason = 'manual', resetI
       .sort((a, b) => upstreamChain(b).length - upstreamChain(a).length);
     const errors = [];
     for (const id of consumers) {
-      const res = await teardownLink(io, id, { reason, restoreLan: !resetIds.map(String).includes(id) });
+      const link = getLanWanLink(id);
+      const resetting = resetIds.map(String);
+      const res = await teardownLink(io, id, {
+        reason,
+        restoreLan: !resetting.includes(id),
+        resetUpstream: !resetting.includes(String(link?.upstreamId))
+      });
       if (!res.ok) errors.push(...res.errors.map(e => `${getDeviceById(id)?.hwId || id}: ${e}`));
     }
     console.log(`🔗 LAN→WAN chain of ${deviceId} dismantled (${consumers.length} links, ${reason})`);

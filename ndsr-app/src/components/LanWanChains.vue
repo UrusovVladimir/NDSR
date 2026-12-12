@@ -12,7 +12,7 @@
         icon="pi pi-times-circle"
         class="p-button-sm p-button-outlined p-button-danger lw-dismantle"
         :loading="busy.has(chain.id)"
-        v-tooltip.bottom="'WAN ports of all routers of this chain → off, changed LAN subnets restored, relay containers started'"
+        v-tooltip.bottom="'WAN ports of all routers of this chain → off, changed LAN subnets restored, relays factory reset and their containers started'"
         @click="dismantle(chain)"
       />
     </div>
