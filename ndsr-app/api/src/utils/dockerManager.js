@@ -45,11 +45,21 @@ export class DockerManager {
         }
         
         // Получаем IP интерфейса внутри контейнера
-        const command = `docker exec ${actualContainerName} ip addr show ${interfaceName} 2>/dev/null | grep "inet " | awk '{print $2}' | cut -d/ -f1`;
+        // Адресов на интерфейсе обычно два: от DHCP роутера (меняется) и
+        // постоянный 192.168.1.2xx с меткой <iface>:n (changeContainersIp.sh).
+        // TFTP-серверу роутер прописывают один раз — отдаём постоянный, раньше
+        // отдавались все подряд и было непонятно, какой вписывать.
+        const command = `docker exec ${actualContainerName} ip -4 -o addr show dev ${interfaceName} 2>/dev/null`;
         console.log(`🔧 Executing command: ${command}`);
-        
+
         const result = await this.sshManager.executeCommand(command, false);
-        const ipAddress = result.stdout.trim();
+        const addrs = result.stdout.split('\n').map((line) => {
+            // «… inet 192.168.1.202/24 scope global kn42100:n\       valid_lft …»
+            const m = line.match(/\binet (\d+\.\d+\.\d+\.\d+)\/\d+/);
+            return m ? { ip: m[1], stable: /\s\S+:n(?:\\|\s|$)/.test(line) } : null;
+        }).filter(Boolean);
+        const stable = addrs.find((a) => a.stable);
+        const ipAddress = (stable || addrs[0])?.ip || '';
         
         if (!ipAddress) {
             throw new Error(`Interface ${interfaceName} in container ${actualContainerName} not found or has no IP address`);

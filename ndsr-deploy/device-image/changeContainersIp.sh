@@ -111,6 +111,56 @@ check_primary_gateway_fast() {
     return $?
 }
 
+# ---- 192.168.1.3: устройство в режиме точки доступа или чужой Keenetic? ----
+# На .3 сидит устройство в режиме AP, но несколько секунд там же сидит и любой
+# Keenetic после сброса (экстендер в сети контроллера), пока не получит адрес
+# по DHCP. Раньше скрипт переключался на .3 с первого ответа на ping: DNAT
+# порта веба уходил на экстендер, через секунды тот уходил с .3 — и порт на
+# 6–10 с оставался без правила (ECONNREFUSED / чужая страница у тестов Wi-Fi
+# system, KN-4210 на 196). Теперь .3 считается роутером, только если отвечает
+# AP_CONFIRM_SEC секунд подряд; подтверждённый .3 снимается после двух
+# пропущенных проверок подряд, а не одной. Исключение — .3 и есть роутер из
+# аренды DHCP.
+AP_CONFIRM_SEC=${AP_CONFIRM_SEC:-30}
+AP_SINCE=0
+AP_MISSES=0
+AP_CONFIRMED=false
+
+# Раз в быструю проверку (основной процесс, не $(...)): обновляет
+# AP_CONFIRMED, 0 — .3 подтверждён
+update_ap_state() {
+    local now=$1
+    if check_primary_gateway_fast; then
+        AP_MISSES=0
+        if [ "$AP_SINCE" -eq 0 ]; then
+            AP_SINCE=$now
+            [ "$AP_CONFIRMED" = true ] || log "192.168.1.3 отвечает — роутером станет, если продержится ${AP_CONFIRM_SEC}с"
+        fi
+        if [ "$AP_CONFIRMED" != true ] && [ $((now - AP_SINCE)) -ge "$AP_CONFIRM_SEC" ]; then
+            AP_CONFIRMED=true
+            log "192.168.1.3 отвечает ${AP_CONFIRM_SEC}с подряд — устройство в режиме точки доступа"
+        fi
+    else
+        AP_MISSES=$((AP_MISSES + 1))
+        if [ "$AP_CONFIRMED" = true ] && [ "$AP_MISSES" -lt 2 ]; then
+            return 0
+        fi
+        if [ "$AP_SINCE" -ne 0 ] && [ "$AP_CONFIRMED" != true ]; then
+            log "192.168.1.3 пропал через $((now - AP_SINCE))с — шлюз не меняли (устройство после сброса)"
+        fi
+        AP_SINCE=0
+        AP_CONFIRMED=false
+    fi
+    [ "$AP_CONFIRMED" = true ]
+}
+
+# Можно ли брать $1 шлюзом: .3 — только подтверждённый или из аренды DHCP
+gateway_allowed() {
+    [ "$1" != "$PRIMARY_GATEWAY" ] && return 0
+    [ "$AP_CONFIRMED" = true ] && return 0
+    [ "$(lease_router "$(get_dhcp_ip)" 2>/dev/null)" = "$PRIMARY_GATEWAY" ]
+}
+
 # НОВАЯ ФУНКЦИЯ: Назначение статического IP адреса
 assign_static_ip() {
     log "НАЗНАЧЕНИЕ СТАТИЧЕСКОГО IP: $STATIC_CIDR на интерфейс $MODEL_NAME"
@@ -126,8 +176,8 @@ assign_static_ip() {
         # Даем время интерфейсу подняться
         sleep 1
         
-        # Проверяем доступность 192.168.1.3
-        if check_primary_gateway_fast; then
+        # Проверяем доступность 192.168.1.3 (только подтверждённого, см. update_ap_state)
+        if gateway_allowed "$PRIMARY_GATEWAY" && check_primary_gateway_fast; then
             log "Основной шлюз $PRIMARY_GATEWAY доступен"
             
             # Добавляем маршрут по умолчанию
@@ -207,15 +257,15 @@ find_available_gateway() {
     shift
     local backup_gws=("$@")
     
-    # Сначала проверяем основной шлюз
-    if check_gateway "$primary_gw"; then
+    # Сначала проверяем основной шлюз (.3 — только подтверждённый)
+    if gateway_allowed "$primary_gw" && check_gateway "$primary_gw"; then
         echo "$primary_gw"
         return 0
     fi
-    
+
     # Проверяем резервные шлюзы в порядке приоритета
     for backup_gw in "${backup_gws[@]}"; do
-        if check_gateway "$backup_gw"; then
+        if gateway_allowed "$backup_gw" && check_gateway "$backup_gw"; then
             echo "$backup_gw"
             return 0
         fi
@@ -244,8 +294,8 @@ restart_dhcp_client() {
     
     log "БЫСТРЫЙ рестарт DHCP клиента (попытка $((DHCP_RESTART_COUNT + 1))/$MAX_DHCP_RESTARTS)"
     
-    # СНАЧАЛА проверяем 192.168.1.3 - если доступен, НЕ перезапускаем DHCP!
-    if check_primary_gateway_fast; then
+    # СНАЧАЛА проверяем 192.168.1.3 - если это подтверждённая AP, НЕ перезапускаем DHCP!
+    if [ "$AP_CONFIRMED" = true ] && check_primary_gateway_fast; then
         log "192.168.1.3 доступен, отмена рестарта DHCP"
         return 1
     fi
@@ -334,7 +384,7 @@ quick_route_recovery() {
     if [ -n "$interface_ip" ] && [ -z "$current_gw" ]; then
         local gw
         for gw in "${BACKUP_GATEWAYS[@]}"; do
-            if check_gateway "$gw"; then
+            if gateway_allowed "$gw" && check_gateway "$gw"; then
                 log "БЫСТРОЕ ВОССТАНОВЛЕНИЕ: $gw доступен, настраиваем маршрут"
                 if ensure_default_route "$gw" "$current_gw"; then
                     return 0  # Успешно восстановили
@@ -604,7 +654,7 @@ sync_lease_gateway() {
     gw=$(get_gateway)
     [ "$gw" = "$rtr" ] && return 0
     # 192.168.1.3 (AP) выбран намеренно быстрой проверкой — не спорим
-    [ "$gw" = "$PRIMARY_GATEWAY" ] && check_primary_gateway_fast && return 0
+    [ "$gw" = "$PRIMARY_GATEWAY" ] && [ "$AP_CONFIRMED" = true ] && return 0
     if ip route replace default via "$rtr" dev "$MODEL_NAME" 2>/dev/null; then
         log "Шлюз из аренды DHCP: ${gw:-нет} → $rtr"
     fi
@@ -850,8 +900,8 @@ while true; do
             STATIC_IP_ASSIGNED=false
         fi
         
-        if check_primary_gateway_fast; then
-            # Если 192.168.1.3 доступен, но не настроен как шлюз
+        if update_ap_state "$CURRENT_TIME"; then
+            # Если 192.168.1.3 подтверждён (AP), но не настроен как шлюз
             if [ "$DEFAULT_GW" != "192.168.1.3" ]; then
                 log "БЫСТРОЕ ОБНАРУЖЕНИЕ: 192.168.1.3 доступен, настраиваем маршрут"
                 ensure_default_route "192.168.1.3" "$DEFAULT_GW"
@@ -871,7 +921,8 @@ while true; do
             fi
         else
             # Если 192.168.1.3 недоступен, сбрасываем флаг конфигурации
-            if [ "$CURRENT_ACTIVE_GW" = "192.168.1.3" ]; then
+            # (.3 из аренды DHCP — обычный роутер, им занимается основная проверка)
+            if [ "$CURRENT_ACTIVE_GW" = "192.168.1.3" ] && ! check_primary_gateway_fast; then
                 log "192.168.1.3 стал недоступен"
                 if clean_iptables_rules_for_gateway "192.168.1.3" "$PORT"; then
                     CURRENT_ACTIVE_GW=""
