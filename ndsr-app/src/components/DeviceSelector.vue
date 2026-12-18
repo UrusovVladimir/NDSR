@@ -33,11 +33,11 @@
               {{ tftpInterfaceIp }}
             </span>
             <span v-else class="text-color-secondary">
-              {{ selectedDevice?.tftpInterfaceName || 'Not available' }}
+              {{ selectedDevice ? 'Not available' : 'Select a device below' }}
             </span>
           </div>
           <Button
-            v-if="selectedDevice?.tftpInterfaceName"
+            v-if="selectedDevice"
             icon="pi pi-refresh"
             class="p-button-text p-button-sm refresh-ip-btn"
             @click="refreshTftpInterfaceIp"
@@ -111,7 +111,7 @@
         <div class="message-content">
           <div>
             <strong>TFTP Server Information</strong>
-            <div>IP: <strong>{{ tftpInterfaceIp || 'Getting...' }}</strong></div>
+            <div>IP: <strong>{{ tftpInterfaceIp || (isLoadingInterfaceIp ? 'Getting...' : (selectedDevice ? 'Not available' : 'select a device')) }}</strong></div>
             <div>File: <code>{{ selectedFile }}</code></div>
             <small>Use this IP address to connect DUT to TFTP server</small>
           </div>
@@ -211,8 +211,9 @@ const selectedFile = computed(() => props.fileName)
 
 // Получение IP интерфейса TFTP сервера
 const fetchTftpInterfaceIp = async (device, forceRefresh = false) => {
-  if (!device || !device.tftpInterfaceName) {
-    // console.log('⚠️ Нет tftpInterfaceName для устройства', device?.id)
+  // tftpInterfaceName в конфиге есть не у всех — бэкенд тогда сам находит
+  // постоянный адрес 192.168.1.2xx контейнера
+  if (!device) {
     tftpInterfaceIp.value = null
     return
   }
@@ -291,7 +292,10 @@ const show = () => {
   tftpInterfaceIp.value = null
   isLoadingInterfaceIp.value = false
   
-  if (availableDevices.value.length === 0) {
+  // Одно забронированное устройство — выбираем сразу, чтобы IP TFTP был виден
+  if (availableDevices.value.length === 1) {
+    selectedDeviceId.value = availableDevices.value[0].id
+  } else if (availableDevices.value.length === 0) {
     toast.add({
       severity: 'warn',
       summary: 'No Devices',
