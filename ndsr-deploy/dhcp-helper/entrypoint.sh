@@ -49,9 +49,23 @@ ip addr add "$SERVER/24" dev "$BR" || { log "cannot add $SERVER/24"; exit 67; }
 ADDED=1
 log "added $SERVER/24, offering $CLIENT for ${TTL}s"
 
+# Адрес один — только контейнеру. Роутер на том же мосту (в режиме AP он
+# DHCP-клиент) успевал забрать .254 первым, и контейнер не получал аренду
+# (docker-net-dhcp: «context deadline exceeded»). MAC контейнеров
+# docker-net-dhcp — случайные, с битом «локально администрируемый» (x2/x6/xA/xE
+# в первом октете), у роутеров — MAC производителя: остальным не отвечаем.
+MAC_TAGS=""
+for b in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+  for l in 2 6 a e; do
+    MAC_TAGS="$MAC_TAGS --dhcp-mac=set:ctr,$b$l:*:*:*:*:*"
+  done
+done
+
+# shellcheck disable=SC2086
 dnsmasq --no-daemon --port=0 --interface="$BR" --bind-interfaces \
   --except-interface=lo --no-resolv --no-hosts --log-dhcp \
   --dhcp-authoritative --dhcp-leasefile=/tmp/dnsmasq.leases \
+  $MAC_TAGS --dhcp-ignore=tag:!ctr \
   --dhcp-range="$CLIENT,$CLIENT,255.255.255.0,2m" \
   --dhcp-option=3,"$NET.1" --dhcp-option=6 &
 DNSMASQ_PID=$!
