@@ -18,7 +18,7 @@ export function register(socket) {
     const { deviceId, action, tempDhcp } = data || {};
     // stop — только для «Relay как WAN» (сервер сам), из окна админа — нет
     if (!['start', 'recreate'].includes(action)) throw new Error(`Unknown action: ${action}`);
-    console.log(`[ADMIN] ${socket.userId}: container ${action} device ${deviceId}${tempDhcp ? ' (temporary DHCP)' : ''}`);
-    callback(await containerAction({ deviceId, action, tempDhcp: !!tempDhcp, by: socket.userId }));
+    console.log(`[ADMIN] ${socket.clientIp}: container ${action} device ${deviceId}${tempDhcp ? ' (temporary DHCP)' : ''}`);
+    callback(await containerAction({ deviceId, action, tempDhcp: !!tempDhcp, by: socket.clientIp }));
   });
 }

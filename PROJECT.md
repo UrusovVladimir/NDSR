@@ -289,6 +289,8 @@ IP клиента для HTTP и для socket.io определяется од�
   - `disconnectExtenderInBackground` — полное отключение для cron.
 - `resetService.js` — `factoryResetDevice(io, id)`: заводской сброс со всей подготовкой и уборкой (8.10). Единственная точка входа для ручного и ночного сброса.
 - `nightlyReset.js` — ночной cron (8.9).
+- `modeOps.js` — смена режима (`changeMode`), MWS-подключение коммутатором (`mwsConnection`), режим с устройства (`detectMode`) без сокета: `actor = { userId }`, отказ до изменений — `OpRefused` (code/status). Вызывает `socket/handlers/mode.js` (в `feature/portal-auth` ещё и REST API `/api/v1`).
+- `bookingOps.js` — `bookDevice` / `extendBooking` / `releaseBooking` (ядро `device:book/extend/release`, отказ — `BookingError`); вызывает `socket/handlers/booking.js` (в `feature/portal-auth` ещё и REST API).
 - `vmService.js` — тестовые VM (8.12): атач/детач с блокировкой на VM, `reconcileVms` (раз в минуту из `bootstrap.js`), автодетач при снятии брони.
 - `mwsForwardService.js` — `reconcileMwsForwards`: возвращает пропавшие пробросы подключённых экстендеров по `mws_links.json` (8.5, «Восстановление пробросов»).
 
