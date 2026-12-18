@@ -784,12 +784,21 @@ fi
 #     контейнера;
 #   - TCPMSS: MSS по MTU пути.
 # -C перед -A — без дублей при перезапуске скрипта.
+#   В LAN маскарадим только проброшенный трафик (! --src-type LOCAL): ответы
+#   самого контейнера (TFTP, ping) уходят с того адреса, на который пришёл
+#   запрос. Иначе MASQUERADE подменял источник на основной адрес интерфейса
+#   (адрес от DHCP, если он появился раньше .2xx), и TFTP-клиент роутера,
+#   стучавшийся на .2xx, отбрасывал ответ «не от того сервера».
 ensure_nat_rules() {
-    local ifc
-    for ifc in eth0 "$MODEL_NAME"; do
-        iptables -t nat -C POSTROUTING -o "$ifc" -j MASQUERADE 2>/dev/null || \
-            { iptables -t nat -A POSTROUTING -o "$ifc" -j MASQUERADE && log "NAT: MASQUERADE -o $ifc"; }
+    iptables -t nat -C POSTROUTING -o eth0 -j MASQUERADE 2>/dev/null || \
+        { iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE && log "NAT: MASQUERADE -o eth0"; }
+    # старое правило без условия (образы до 2026-12-tftp)
+    while iptables -t nat -D POSTROUTING -o "$MODEL_NAME" -j MASQUERADE 2>/dev/null; do
+        log "NAT: убрано MASQUERADE -o $MODEL_NAME без условия"
     done
+    iptables -t nat -C POSTROUTING -o "$MODEL_NAME" -m addrtype ! --src-type LOCAL -j MASQUERADE 2>/dev/null || \
+        { iptables -t nat -A POSTROUTING -o "$MODEL_NAME" -m addrtype ! --src-type LOCAL -j MASQUERADE && \
+          log "NAT: MASQUERADE -o $MODEL_NAME (кроме трафика самого контейнера)"; }
     iptables -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || \
         { iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu && log "NAT: TCPMSS clamp"; }
 }

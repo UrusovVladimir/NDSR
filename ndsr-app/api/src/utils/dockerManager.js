@@ -49,7 +49,10 @@ export class DockerManager {
         // постоянный 192.168.1.2xx с меткой <iface>:n (changeContainersIp.sh).
         // TFTP-серверу роутер прописывают один раз — отдаём постоянный, раньше
         // отдавались все подряд и было непонятно, какой вписывать.
-        const command = `docker exec ${actualContainerName} ip -4 -o addr show dev ${interfaceName} 2>/dev/null`;
+        // Имя интерфейса в конфиге устройства (tftpInterfaceName) задано не
+        // у всех — без него ищем постоянный адрес :n по всем интерфейсам.
+        const ifc = /^[\w.-]+$/.test(interfaceName || '') ? interfaceName : '';
+        const command = `docker exec ${actualContainerName} ip -4 -o addr show${ifc ? ` dev ${ifc}` : ''} 2>/dev/null`;
         console.log(`🔧 Executing command: ${command}`);
 
         const result = await this.sshManager.executeCommand(command, false);
@@ -59,10 +62,11 @@ export class DockerManager {
             return m ? { ip: m[1], stable: /\s\S+:n(?:\\|\s|$)/.test(line) } : null;
         }).filter(Boolean);
         const stable = addrs.find((a) => a.stable);
-        const ipAddress = (stable || addrs[0])?.ip || '';
+        // Без имени интерфейса — только :n: первый попавшийся был бы eth0
+        const ipAddress = (stable || (ifc ? addrs[0] : null))?.ip || '';
         
         if (!ipAddress) {
-            throw new Error(`Interface ${interfaceName} in container ${actualContainerName} not found or has no IP address`);
+            throw new Error(ifc ? `Interface ${ifc} in container ${actualContainerName} not found or has no IP address` : `No 192.168.1.2xx address (label :n) in container ${actualContainerName}`);
         }
         
         console.log(`✅ Container ${actualContainerName} interface ${interfaceName} IP: ${ipAddress}`);
