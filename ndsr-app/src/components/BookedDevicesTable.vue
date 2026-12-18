@@ -1434,7 +1434,7 @@
             modal 
             :blockScroll="false"
             :header="isChangePasswordMode ? 'Change Device Password' : 'Enter Device Password'"
-            :style="{ width: '450px', maxWidth: '95vw' }"
+            :style="{ width: '520px', maxWidth: '95vw' }"
             :closable="!isSavingPassword"
             class="responsive-dialog"
         >
@@ -1519,6 +1519,17 @@
                         class="p-button-secondary" 
                         @click="useBookingPassword"
                         :disabled="isSavingPassword || !suggestedBookingPassword"
+                    />
+                    <!-- Без пароля: открыть веб, ничего не сохраняя (у учётной записи
+                         роутера пароль снят — проверить вход без него) -->
+                    <Button
+                        v-if="!isChangePasswordMode"
+                        label="Open Without Password"
+                        icon="pi pi-external-link"
+                        class="p-button-secondary p-button-outlined"
+                        v-tooltip.top="'Open the web interface without setting a password — e.g. the password was removed from the router account. Nothing is saved in the portal; you will be asked again next time.'"
+                        @click="openWithoutPassword"
+                        :disabled="isSavingPassword"
                     />
                     <!-- Забыть пароль: из конфига и брони → статус Unknown -->
                     <Button
@@ -2934,6 +2945,24 @@ const forgetDevicePassword = async () => {
     } finally {
         isForgettingPassword.value = false
     }
+}
+
+// Открыть веб без пароля: пароль в портале не задаётся и не меняется
+const openWithoutPassword = () => {
+    const device = passwordDialogDevice.value
+    const url = pendingDeviceUrl.value || (device && webUrlOf(device))
+    closePasswordDialog()
+    if (!url || url === 'null' || url === 'undefined') {
+        toast.add({ severity: 'error', summary: 'Error', detail: 'Invalid device URL', life: 3000 })
+        return
+    }
+    openDeviceWindow(url, '_blank')
+    toast.add({
+        severity: 'info',
+        summary: 'Device Interface',
+        detail: `Opening ${device?.hwId || 'device'} interface without a password`,
+        life: 3000
+    })
 }
 
 const closePasswordDialog = () => {
