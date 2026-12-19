@@ -404,7 +404,7 @@ IP клиента для HTTP и для socket.io определяется од�
 | Питание on/off | `actions/powerOnOff.js` | реле `rebootPort` на Jerome/PowerHub, 3 попытки |
 | Статус питания | `actions/getPortPowerStatus.js` | new: парсинг `show channels`; old: `$KE,RID`. Параллельные вызовы делят один промис |
 | **Reboot** | `actions/rebootDevice.js` | **жёсткий power-cycle**: off → 4 с → on (не RCI-reboot). Затем бэкенд опрашивает `checkUrl` каждые 5 с до 120 с |
-| **Factory reset** | `services/resetService.js` → `actions/resetConfig.js` | «зажатие кнопки» `resetPort` на 10 с. Вокруг этого: отвязка MWS, WAN off, чистка пароля/режима/кэша — см. 8.10. Мониторинг до 180 с |
+| **Factory reset** | `services/resetService.js` → `actions/resetConfig.js` | «зажатие кнопки» `resetPort`: `resetHoldMs` устройства → `RESET_HOLD_MS` env бэкенда → 15 с (границы 3–60 с; Titan SE KN-4210/NC-4210 на стендах — 20 с). Вокруг этого: отвязка MWS, WAN off, чистка пароля/режима/кэша — см. 8.10. Мониторинг до 180 с |
 | Сброс DSL | `resetDslLine.js` | telnet на VES, `vdsl reset <dslPort>` |
 | Смена DSL-типа | `actions/changeDslType.js` | **не реализовано** (заглушка) |
 
@@ -788,7 +788,7 @@ AP-устройства (`type: AP` + `hwType` — `isApSwitchOn`: 'yes'/'true'/
 Бэкенд **не заливает** файлы на устройство сам. Процесс:
 
 1. FileManager загружает `.bin`/`.txt` на сервер (`POST /api/upload` → `UPLOAD_DIR`).
-2. DeviceSelector: инженер выбирает своё онлайн-устройство. UI показывает IP TFTP-сервера (`tftp:getInterfaceIp`: `docker exec <hwId> ip addr show <tftpInterfaceName>` по SSH).
+2. DeviceSelector: инженер выбирает своё онлайн-устройство. UI показывает IP TFTP-сервера (`tftp:getInterfaceIp`: `docker exec <hwId> ip -4 -o addr show [dev <tftpInterfaceName>]` по SSH) — постоянный алиас `192.168.1.2xx` (метка `<iface>:n`); без `tftpInterfaceName` ищется по всем интерфейсам.
 3. Устройство тихо перезагружается (или включается питание), открывается консоль MOXA.
 4. Инженер вручную прошивает файл из загрузчика по TFTP.
 
@@ -1117,7 +1117,7 @@ ping -c2 10.10.31.11; nc -vz 10.10.31.11 3389
 - **идентификация**: `id` (он же порт проброса для MWS), `hwId` (= имя CFK-контейнера, если не задан `container`), `container` (имя CFK-контейнера, когда оно не совпадает с hwId — на 77 у NC-1013 это `KN-1013`), `type`, `shortName`, `country`, `macAddress`, `serialNumber`, `servicetag`;
 - **доступ**: `ip`, `checkUrl`, `URL`, `vncUrl`, `checkDeviceMode`;
 - **консоль**: `consoleID`, `consolePort`;
-- **питание**: `jeromeID`, `jeromeClass` (`old`/`new`), `rebootPort`, `resetPort`;
+- **питание**: `jeromeID`, `jeromeClass` (`old`/`new`), `rebootPort`, `resetPort`, `resetHoldMs` (сколько держать reset, мс; по умолчанию `RESET_HOLD_MS` или 15000 — Titan SE не сбрасывается за 12–15 с, на стендах у него `20000`);
 - **коммутация**: `vlanLocal`, `switchID`, `switchPortLan`, `switchIDWan`, `switchPortWan`, `switchIDWanSecondary` (свич второго WAN-порта, пусто = тот же), `switchPortWanSecondary`, `port` (для MWS-trunk роутера);
 - **прочее**: `currentWanType`, `tftpInterfaceName`, `dslPort`, `hwType`, `rivals` (`true` — устройство конкурента, см. 8.11);
 - **пароль**: `devicePassword` — намеренно виден всем пользователям портала (см. 8.3).
@@ -1253,7 +1253,7 @@ cd ndsr-app/api && node --env-file=.env -e "import('./src/socketHandler.js')"
 | После отключения/сброса экстендер всё ещё в сети роутера или веб открывается через роутер | связка разобрана не до конца (см. 8.5, «Что создаёт подключение…») | пройти по таблице в 8.5; повторить отключение или factory reset экстендера — снятие идемпотентно |
 | Сброс подключённого экстендера: «Router is booked by another user» | роутер в чужой брони, связку трогать нельзя | дождаться освобождения роутера или попросить владельца отключить экстендер |
 | Сброс подключённого экстендера падает сразу, устройство не сбрасывается | не удалось откатить коммутатор или NAT (telnet к LAN-коммутатору, SSH к docker-хосту) | лог `reconfigureSwitchWithLocalVlan` / `removeIptablesRulesOnly`; `SWITCH_*`, `SSH_*` |
-| TFTP IP не показывается | нет SSH до docker-хоста (`SSH_*`, ключ), нет `tftpInterfaceName`, контейнер `hwId` не найден | лог `DockerManager`; `ssh <SSH_HOST> docker exec <hwId> ip addr` |
+| TFTP IP не показывается | нет SSH до docker-хоста (`SSH_*`, ключ), контейнер `hwId` не найден, в контейнере нет алиаса `:n` (старый образ) | лог `DockerManager`; `ssh <SSH_HOST> docker exec <hwId> ip addr` |
 | Загрузка файлов не работает | неверный `VITE_API_URL`, нет прав на `UPLOAD_DIR`, лимит 100 МБ / расширение | Network → `/api/upload`; лог `📁` |
 | Окно консоли одного устройства открывает другое | у двух устройств одинаковые `consoleID` + `consolePort` в devices.json — бэкенд пишет при загрузке/reloadConfigs `⚠️ devices.json: X and Y share console N:P` (на 78 так были 1112/4910, 2911/4110, 1913/1714, 30132/4210) | исправить порт по проводке консоль-сервера |
 | Консоль не открывается | блокировщик попапов; окно портала: нет хоста в `CONSOLE_HOSTS` / `consoleID`/`consolePort`, консоль-сервер недоступен; webtelnet: cooldown 60 с, контейнер недоступен | статус в окне консоли, лог бэкенда `🖥️ Console`; sessionStorage `consoleCooldown_<id>`; `docker logs ndsr-webtelnet-console` |
