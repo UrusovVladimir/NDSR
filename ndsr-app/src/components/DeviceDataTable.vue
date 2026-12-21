@@ -18,7 +18,41 @@
     </div>
 
     <div class="card">
+      <!-- Logs: сервер логов (VITE_LOGS_URL) прямо на странице -->
+      <div v-if="tableView === 'logs'" class="logs-view">
+        <div class="table-header">
+          <div class="common-section-header">
+            <DeviceTableTabs
+              :model-value="tableView"
+              :our-total="ourDevicesTotal"
+              :rival-total="rivalDevicesTotal"
+              :show-logs="!!logsUrl"
+              @update:model-value="setTableView"
+            />
+            <div class="common-section-actions">
+              <Button
+                icon="pi pi-refresh"
+                label="Reload"
+                class="p-button-sm p-button-text"
+                @click="logsFrameKey++"
+              />
+              <a :href="logsUrl" target="_blank" rel="noopener" class="p-button p-button-sm p-button-text logs-open-link">
+                <i class="pi pi-external-link mr-2"></i>Open in new tab
+              </a>
+            </div>
+          </div>
+        </div>
+        <iframe
+          :key="logsFrameKey"
+          :src="logsUrl"
+          class="logs-frame"
+          title="Logs"
+          referrerpolicy="no-referrer"
+        ></iframe>
+      </div>
+
       <DataTable
+        v-else
         :key="tableView"
         :value="sortedAndFilteredDevices"
         :loading="deviceStore.loading"
@@ -39,32 +73,13 @@
         <template #header>
           <div class="table-header">
             <div class="common-section-header">
-              <div class="table-switch" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  class="table-switch-btn common-section-title"
-                  :class="{ active: tableView === 'our' }"
-                  :aria-selected="tableView === 'our'"
-                  @click="setTableView('our')"
-                >
-                  <i class="pi pi-list-check mr-2"></i>
-                  Our Devices
-                  <Badge :value="ourDevicesTotal" class="ml-2" />
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  class="table-switch-btn common-section-title"
-                  :class="{ active: tableView === 'rival' }"
-                  :aria-selected="tableView === 'rival'"
-                  @click="setTableView('rival')"
-                >
-                  <i class="pi pi-flag mr-2"></i>
-                  Rival Devices
-                  <Badge :value="rivalDevicesTotal" class="ml-2" />
-                </button>
-              </div>
+              <DeviceTableTabs
+                :model-value="tableView"
+                :our-total="ourDevicesTotal"
+                :rival-total="rivalDevicesTotal"
+                :show-logs="!!logsUrl"
+                @update:model-value="setTableView"
+              />
               <div class="common-section-actions">
                 <!-- Счётчики — группами, на узком экране группа переносится целиком -->
                 <span class="devices-count">
@@ -356,6 +371,7 @@ import BookingStatus from './BookingStatus.vue'
 import BookedByOther from './BookedByOther.vue'
 import BookedByOthersStatus from './BookedByOthersStatus.vue'
 import SharedVmsStatus from './SharedVmsStatus.vue'
+import DeviceTableTabs from './DeviceTableTabs.vue'
 import BookingDurationDialog from './BookingDurationDialog.vue'
 import Checkbox from 'primevue/checkbox'
 import WanTypeDisplay from './WanTypeDisplay.vue'
@@ -507,9 +523,15 @@ const onBulkKeydown = (event) => {
 // Our Devices / Rival Devices (rivals: true в devices.json). Выбор помним
 // в localStorage — удобство, без него просто открывается Our Devices.
 const TABLE_VIEW_KEY = 'devicesTableView'
+// Вкладка Logs — только если задан адрес сервера логов (сборка 196)
+const logsUrl = (import.meta.env.VITE_LOGS_URL || '').trim()
+const logsFrameKey = ref(0)
 const readTableView = () => {
   try {
-    return localStorage.getItem(TABLE_VIEW_KEY) === 'rival' ? 'rival' : 'our'
+    const saved = localStorage.getItem(TABLE_VIEW_KEY)
+    if (saved === 'rival') return 'rival'
+    if (saved === 'logs' && logsUrl) return 'logs'
+    return 'our'
   } catch {
     return 'our'
   }
@@ -1062,37 +1084,24 @@ watch(() => deviceStore.availableDevices, (newDevices) => {
   font-size: 0.8rem;
 }
 
-/* Переключатель Our Devices / Rival Devices в шапке таблицы */
-.table-switch {
+/* Вкладка Logs */
+.logs-view {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
-.table-switch-btn {
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: 0.25rem 0.5rem;
-  cursor: pointer;
-  font-family: inherit;
-  opacity: 0.55;
-  transition: opacity 0.15s, border-color 0.15s;
+.logs-open-link {
+  text-decoration: none;
 }
 
-.table-switch-btn:hover {
-  opacity: 0.85;
-}
-
-.table-switch-btn.active {
-  opacity: 1;
-  border-bottom-color: var(--primary-color);
-}
-
-.table-switch-btn:focus-visible {
-  outline: 2px solid var(--primary-color);
-  outline-offset: 2px;
+.logs-frame {
+  width: 100%;
+  height: calc(100vh - 220px);
+  min-height: 480px;
+  border: 1px solid var(--surface-200);
+  border-radius: 6px;
+  background: var(--surface-0);
 }
 
 .devices-count {

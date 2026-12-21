@@ -544,7 +544,8 @@ Telnet-клиент (`telnetClassEthernet.js`) при обрыве перепо�
 - Прокси в Vite **нет**, адреса задаются в `.env` и **вшиваются при сборке**. После смены адреса нужна пересборка.
   - `VITE_WS_HOST` — socket.io (`src/socket.js`);
   - `VITE_API_URL` — REST для файлов (`FileManager.vue`);
-  - `VITE_PROJECT_NAME`, `VITE_IPERF_SERVER(_PUBLIC)`.
+  - `VITE_PROJECT_NAME`, `VITE_IPERF_SERVER(_PUBLIC)`;
+  - `VITE_LOGS_URL` — вкладка Logs (необязательная).
 - Один socket-клиент на всё приложение (`src/socket.js`): websocket, затем polling, стандартный авто-reconnect. После reconnect клиент ничего не запрашивает сам — данные заново присылает сервер в init-пакете.
 
 ### 7.2 Сторы (`src/stores/`)
@@ -565,7 +566,7 @@ Telnet-клиент (`telnetClassEthernet.js`) при обрыве перепо�
 ```
 App.vue
 ├─ AppHeader — часы (МСК), суточный пароль, переключатель cron, FileManager
-├─ DeviceDataTable — таблица устройств (не мои): вкладки Our Devices / Rival Devices в шапке, поиск, модалки, сохранение WAN/MWS; у каждого устройства под hwId — «Current Mode» (если известен) и «Connected to» у extender_connect (режимы всех устройств сервер шлёт при подключении и при каждом изменении)
+├─ DeviceDataTable — таблица устройств (не мои): вкладки Our Devices / Rival Devices / Logs в шапке (`DeviceTableTabs.vue`), поиск, модалки, сохранение WAN/MWS; у каждого устройства под hwId — «Current Mode» (если известен) и «Connected to» у extender_connect (режимы всех устройств сервер шлёт при подключении и при каждом изменении)
 │   ├─ SharedVmsStatus — в строке счётчиков (online/offline/total) «N/M VMs free»; по клику список VM: свободна / кто занял, к какому устройству, сколько осталось (до booking.expiresAt устройства — VM отключается вместе с бронью). Данные: vm:list (всем) + брони из deviceStore; строка счётчиков — группы `.count-item` с переносом (на телефоне не шире экрана); панель закрывается при прокрутке страницы (кроме прокрутки своего списка); нет VM — скрыт
 │   ├─ BookedDevicesTable — «мои устройства»: основное рабочее место (питание, reset, режимы,
 │   │                        консоль, VNC, веб, Skip Wizard, продление, релиз, FW Check All;
@@ -893,6 +894,7 @@ loadBookings(); setCronEnabled(true); await resetAllDevices(); process.exit(0);"
 **UI:**
 
 - Таблица под «My Booked Devices» разделена на вкладки **Our Devices** / **Rival Devices** — переключатель на месте старого заголовка «All Devices». Выбор помнится в localStorage (`devicesTableView`), счётчики online/offline/total — по текущей вкладке.
+- Вкладка **Logs** — только если при сборке задан `VITE_LOGS_URL`: адрес открывается во фрейме вместо таблицы (кнопки Reload и Open in new tab). Чтобы фрейм открылся, хост логов должен разрешать встраивание в портал (`frame-ancestors`) и быть закрыт Authentik — см. `docs/auth/npm.md`.
 - Rival Devices: колонки Status, Device (картинка, имя, hwId, страна, **пароль** из `devicePassword` в конфиге с кнопкой копирования), HW Type, Booking, Actions; в Actions только VNC (если есть `vncUrl`) и веб (`URL`), активны для своей брони.
 - Забронированный конкурент попадает в «My Booked Devices» с меткой `Rival`: Firmware и WAN — `N/A`, строка режима скрыта, пароль — из конфига с копированием (без редактирования: `device:setPassword` для конкурентов запрещён), в Actions и в меню быстрых действий остаются только VNC, веб и снятие брони (остальные кнопки скрыты). Продление брони работает.
 - Конкуренты исключены из: «FW Check All» и автопроверки прошивки, автоопределения режима, списков роутеров для MWS и смены режима, выбора устройства для TFTP.
@@ -1171,7 +1173,7 @@ ping -c2 10.10.31.11; nc -vz 10.10.31.11 3389
 
 ### 9.3 Переменные фронта (`ndsr-app/.env`)
 
-`VITE_WS_HOST`, `VITE_API_URL`, `VITE_PROJECT_NAME`, `VITE_IPERF_SERVER`, `VITE_IPERF_SERVER_PUBLIC` (`VITE_CONSOLE_TIMER` не используется).
+`VITE_WS_HOST`, `VITE_API_URL`, `VITE_PROJECT_NAME`, `VITE_IPERF_SERVER`, `VITE_IPERF_SERVER_PUBLIC` (`VITE_CONSOLE_TIMER` не используется), `VITE_LOGS_URL` (необязательная: адрес сервера логов; если задан, над таблицей устройств появляется вкладка Logs с этим адресом во фрейме и кнопкой Open in new tab; сейчас только 196 — `https://log.ndsr-stand.ru:4343/`).
 
 ---
 

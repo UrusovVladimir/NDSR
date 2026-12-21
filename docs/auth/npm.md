@@ -155,6 +155,31 @@ ssh -p 9678 -L 8181:127.0.0.1:81 v.urusov@172.16.80.196
 
 В админке удобно смотреть логи хостов и состояние сертификата. Включите 2FA для учётки NPM (Profile → Two-factor). Учтите: скрипт `npm-sync` с включённой 2FA войти не сможет. Для него заведите в NPM отдельного пользователя без 2FA с правами на Proxy Hosts и Certificates и укажите его в `.env`.
 
+## Свой хост за Authentik (не из `devices.json`)
+
+`npm-sync.mjs` такие хосты не трогает (нет маркера `# ndsr-managed`) — их заводят вручную в админке NPM. Пример — сервер логов `log.ndsr-stand.ru` (caddy, вкладка Logs портала):
+
+- **Details:** Forward Hostname/IP — адрес, по которому NPM достаёт сервис. Имя контейнера работает, только если контейнер в одной сети с NPM (`ndsr_edge` или сети проектов); в стандартной `bridge` имена не резолвятся (в логе хоста `could not be resolved` → `502`). Для контейнера в `bridge` с опубликованным портом — шлюз хоста `172.17.0.1` и этот порт.
+- **SSL:** сертификат `*.ndsr-stand.ru`, Force SSL.
+- **Advanced** (с `location /` NPM не генерирует свой — запрос идёт через Authentik):
+
+```nginx
+set $ndsr_auth_url "https://auth.ndsr-stand.ru:4343";
+include /data/nginx/custom/ndsr/auth_server.conf;
+
+location / {
+    include /data/nginx/custom/ndsr/auth_location.conf;
+    # только для встраивания во фрейм портала (вкладка Logs): caddy шлёт
+    # frame-ancestors 'self' — заменяем на «только портал»
+    proxy_hide_header Content-Security-Policy;
+    proxy_hide_header X-Frame-Options;
+    add_header Content-Security-Policy "frame-ancestors https://ndsr-stand.ru:4343" always;
+    proxy_pass http://172.17.0.1:8080;
+}
+```
+
+Без `auth_location.conf` хост открыт всем, кто знает адрес.
+
 ## Частые операции
 
 ```bash
